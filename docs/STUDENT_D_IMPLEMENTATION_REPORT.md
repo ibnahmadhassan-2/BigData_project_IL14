@@ -1,6 +1,8 @@
 # Projet 14 (IL-14) — Rapport de Réalisation : Étudiant D
 **Composants pris en charge : Section 5 (Spark MLlib) & Section 6 (PostgreSQL / Grafana Serving)**
 
+> **Avis de statut : document historique remplacé.** Les exemples, nombres de lignes, métriques et commandes ci-dessous ne décrivent pas nécessairement l'implémentation actuelle et ne doivent pas être considérés comme une validation exécutée. Le flux historique pris en charge est décrit dans [`grafana/README.md`](../grafana/README.md). En particulier, `gtfs_arrival_dt` n'est pas le champ d'horaire à utiliser : l'adaptateur courant prend l'arrivée observée dans `tm_actual_arrival_dt` et l'horaire dans `stop_times.parquet`. Le script préexistant `scripts/load_mbta_into_postgres.py` utilise à tort `gtfs_arrival_dt` comme heure planifiée; il ne fait pas partie du flux MLlib courant et ne doit pas servir de référence.
+
 ---
 
 ## 1. Vue d'Ensemble & Périmètre
@@ -11,17 +13,14 @@ Ce document détaille la réalisation complète des composants attribués à l'*
 ---
 
 ## 2. Données MBTA LAMP & Ingestion Silver / Gold
-Conformément aux directives, le pipeline a été entraîné sur **5 journées consécutives de données réelles** de l'archive MBTA LAMP (Bus Vehicle Events) :
+Le backtest historique optionnel utilise les **5 journées consécutives de données réelles** de l'archive MBTA LAMP (Bus Vehicle Events) :
 - `20261116.parquet` (16 novembre 2026)
 - `20261117.parquet` (17 novembre 2026)
 - `20261118.parquet` (18 novembre 2026)
 - `20261119.parquet` (19 novembre 2026)
 - `20261120.parquet` (20 novembre 2026)
 
-Le script `ml/import_mbta_lamp.py` normalise ces données selon les schémas stricts des contrats :
-- **Silver Delays (`silver/stop_delays_v1`)** : 10 000 événements d'arrêts répartis sur les 5 dates (kind=`simulated`, `delay_seconds = stop_arrival_dt - gtfs_arrival_dt`).
-- **Silver Positions (`silver/vehicle_positions_v1`)** : 408 véhicules géolocalisés avec coordonnées GPS (Boston, MA) et horodatages.
-- **Gold Hourly (`gold/route_hourly_v1`)** : 773 agrégats horaires par ligne comparant retards observés MBTA et retards simulés.
+L'ancien importateur `ml/import_mbta_lamp.py` a été retiré. Il ne faut pas utiliser `gtfs_arrival_dt` comme heure planifiée ni étiqueter les observations LAMP comme simulées. L'adaptateur courant `ml/historical.py` lit `tm_actual_arrival_dt` comme arrivée observée, puis joint `stop_times.parquet` par trajet, arrêt, séquence et plage de service GTFS pour obtenir l'horaire. Il produit un dataset `mbta-history:...` de type observé pour le backtest; il n'écrit pas ces observations dans Silver.
 
 ---
 

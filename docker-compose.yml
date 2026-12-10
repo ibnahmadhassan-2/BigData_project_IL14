@@ -49,37 +49,46 @@ services:
       - il14-network
 
   postgres:
-    image: postgres:15-alpine
-    container_name: il14-postgres
-    hostname: postgres
+    image: postgres:16.4-alpine
+    container_name: "${IL14_POSTGRES_CONTAINER_NAME:-il14-d-postgres}"
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: il14
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgrespassword
+      POSTGRES_DB: "${IL14_POSTGRES_DB:-il14}"
+      POSTGRES_USER: "${IL14_POSTGRES_ADMIN_USER:-il14_admin}"
+      POSTGRES_PASSWORD: "${IL14_POSTGRES_ADMIN_PASSWORD:?Set IL14_POSTGRES_ADMIN_PASSWORD in the local environment}"
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./grafana/init_db.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     networks:
       - il14-network
 
   grafana:
-    image: grafana/grafana:10.4.0
-    container_name: il14-grafana
-    hostname: grafana
-    ports:
-      - "3000:3000"
+    image: grafana/grafana:11.2.2
+    container_name: "${IL14_GRAFANA_CONTAINER_NAME:-il14-d-grafana}"
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
-      - GF_SECURITY_ADMIN_USER=admin
-      - GF_SECURITY_ADMIN_PASSWORD=admin
-      - GF_USERS_ALLOW_SIGN_UP=false
+      GF_SECURITY_ADMIN_USER: "${IL14_GRAFANA_ADMIN_USER:-admin}"
+      GF_SECURITY_ADMIN_PASSWORD: "${IL14_GRAFANA_ADMIN_PASSWORD:?Set IL14_GRAFANA_ADMIN_PASSWORD in the local environment}"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      IL14_GRAFANA_DB_HOST: "postgres:5432"
+      IL14_GRAFANA_DB_NAME: "${IL14_POSTGRES_DB:-il14}"
+      IL14_GRAFANA_READONLY_DB_USER: "${IL14_GRAFANA_READONLY_DB_USER:-il14_grafana_readonly}"
+      IL14_GRAFANA_READONLY_DB_PASSWORD: "${IL14_GRAFANA_READONLY_DB_PASSWORD:?Set IL14_GRAFANA_READONLY_DB_PASSWORD in the local environment}"
+    ports:
+      - "127.0.0.1:3000:3000"
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning
-      - ./grafana/dashboards:/var/lib/grafana/dashboards
-    depends_on:
-      - postgres
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     networks:
       - il14-network
 

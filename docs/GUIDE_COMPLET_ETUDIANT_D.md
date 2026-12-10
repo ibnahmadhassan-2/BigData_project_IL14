@@ -3,6 +3,8 @@
 **Auteur :** Étudiant D  
 **Objectif de ce guide :** T'expliquer dans les moindres détails tout ce qui a été fait, étape par étape, comme si tu débutais, pour que tu comprennes chaque ligne de code et que tu sois prêt à 100% pour la soutenance devant tes professeurs.
 
+> **Avis :** ce guide contient des descriptions, chiffres et commandes historiques qui ne sont plus une preuve de l'état actuel du dépôt. Pour le flux MLlib/Grafana courant, suivre [`grafana/README.md`](../grafana/README.md). Ne pas utiliser `gtfs_arrival_dt` comme heure planifiée : l'ancien importateur était erroné. Le script préexistant `scripts/load_mbta_into_postgres.py` réutilise aussi ce champ comme horaire et ne doit pas servir de référence. Le code historique courant utilise `tm_actual_arrival_dt` comme arrivée observée et joint l'horaire de `stop_times.parquet`.
+
 ---
 
 ## Sommaire
@@ -37,10 +39,10 @@ Chaque ligne de données représente un bus qui arrive à un arrêt :
 - `route_id` : La ligne de bus (ex: ligne 1, 28, 39, 57, 66, 77).
 - `trip_id` : L'identifiant de la course.
 - `stop_id` & `stop_sequence` : L'arrêt où se trouve le bus et son numéro d'ordre sur le trajet (1er arrêt, 2ème arrêt, etc.).
-- `gtfs_arrival_dt` : L'heure à laquelle le bus **devait arriver selon l'horaire officiel**.
-- `stop_arrival_dt` : L'heure à laquelle le bus **est réellement arrivé**.
+- `tm_actual_arrival_dt` : L'heure d'arrivée observée dans le fichier LAMP.
+- `stop_times.parquet.arrival_time` : L'heure d'arrivée prévue dans GTFS, associée au trajet, à l'arrêt, à la séquence et à la période de service actifs.
 - `delay_seconds` : La différence entre l'heure réelle et l'heure prévue. C'est **notre cible à prédire** !
-  $$\text{delay\_seconds} = \text{stop\_arrival\_dt} - \text{gtfs\_arrival\_dt}$$
+  $$\text{delay\_seconds} = \text{arrivée observée LAMP} - \text{arrivée planifiée GTFS}$$
 - `latitude` et `longitude` : La position GPS du bus dans Boston.
 
 Nous avons téléchargé 5 jours complets de données réelles (`20261116.parquet` à `20261120.parquet`).

@@ -1,116 +1,89 @@
-"""Shared constants and helpers for MLlib delay prediction."""
+"""Shared, contract-level helpers for the v1 delay model."""
 
 import hashlib
 import json
-import os
-import sys
-from datetime import datetime, timezone
-from pathlib import Path
+import re
 
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from pyspark.ml import Pipeline
-from pyspark.ml.feature import OneHotEncoder, StringIndexer, VectorAssembler
-from pyspark.ml.regression import RandomForestRegressor
-from pyspark.sql import functions as F, types as T
-
-GOLD_PREDICTIONS = "gold/delay_predictions_v1"
-MODELS_PREFIX = "models/delay_v1"
-FEATURE_COLUMNS = ["route_id", "stop_sequence", "hour", "day_of_week"]
-
-
-def digest(parts):
-    """Compute deterministic SHA-256 hex digest of a JSON array without ASCII escaping."""
-    raw = json.dumps(parts, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def model_dir(root, version):
-    return f"{root}/{MODELS_PREFIX}/{version}"
-
-
-def model_path(root, version):
-    return f"{model_dir(root, version)}/model"
-
-
-def holdout_path(root, version):
-    return f"{model_dir(root, version)}/holdout.parquet"
+FEATURE_COLUMNS = (
+    "route_id",
+    "stop_sequence",
+    "scheduled_local_hour",
+    "scheduled_local_day_of_week",
+)
+PREDICTION_INPUT_COLUMNS = (
+    "dataset_id",
+    "stop_key",
+    "route_id",
+    "trip_id",
+    "stop_id",
+    "stop_sequence",
+    "service_date",
+    "scheduled_arrival_at",
+)
+SOURCE_COLUMNS = (
+    "event_id", "dataset_id", "kind", "trip_id", "route_id", "stop_id", "stop_sequence",
+    "service_date", "stop_key", "event_time", "arrival_at", "ingested_at", "kafka_topic",
+    "kafka_partition", "kafka_offset", "kafka_timestamp", "gtfs_snapshot_id",
+    "scheduled_arrival_at", "delay_seconds",
+)
+PREDICTION_COLUMNS = (
+    "prediction_id", "model_version", "dataset_id", "stop_key", "route_id", "trip_id",
+    "stop_id", "stop_sequence", "service_date", "scheduled_arrival_at", "forecast_at",
+    "predicted_delay_seconds", "computed_at",
+)
 
 
-def metadata_path(root, version):
-    return f"{model_dir(root, version)}/metadata.json"
+def hash_parts(parts):
+    """Return the data-contract SHA-256 for a compact JSON array."""
+    payload = json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def prepare_features(df):
-    """Derive local hour and day of week in MBTA agency timezone (America/New_York)."""
-    local_ts = F.from_utc_timestamp(F.col("scheduled_arrival_at"), "America/New_York")
+def prediction_id(model_version, stop_key):
+    return hash_parts([model_version, stop_key])
+
+
+def add_schedule_features(rows):
+    """Derive only schedule-known local-time inputs; never inspect actual arrival."""
+    from pyspark.sql import functions as F
+
+    local_schedule = F.from_utc_timestamp(F.col("scheduled_arrival_at"), "America/New_York")
     return (
-        df.withColumn("hour", F.hour(local_ts).cast("int"))
-        .withColumn("day_of_week", F.dayofweek(local_ts).cast("int"))
-        .withColumn("stop_sequence", F.col("stop_sequence").cast("int"))
-        .withColumn("route_id", F.col("route_id").cast("string"))
+        rows.withColumn("scheduled_local_hour", F.hour(local_schedule).cast("double"))
+        .withColumn(
+            "scheduled_local_day_of_week",
+            (F.pmod(F.dayofweek(local_schedule) + F.lit(5), F.lit(7)) + F.lit(1)).cast("double"),
+        )
     )
 
 
-def build_pipeline():
-    """Build Spark MLlib regression pipeline handling unseen routes."""
-    indexer = StringIndexer(
-        inputCol="route_id",
-        outputCol="route_index",
-        handleInvalid="keep",
-    )
-    encoder = OneHotEncoder(
-        inputCols=["route_index"],
-        outputCols=["route_vec"],
-        handleInvalid="keep",
-    )
-    assembler = VectorAssembler(
-        inputCols=["route_vec", "stop_sequence", "hour", "day_of_week"],
-        outputCol="features",
-        handleInvalid="keep",
-    )
-    regressor = RandomForestRegressor(
-        featuresCol="features",
-        labelCol="delay_seconds",
-        predictionCol="predicted_delay_seconds",
-        numTrees=20,
-        maxDepth=8,
-        seed=42,
-    )
-    return Pipeline(stages=[indexer, encoder, assembler, regressor])
+def validate_model_version(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value):
+        raise ValueError("model version must be 1-128 alphanumeric, dot, underscore or hyphen characters")
+    return value
 
 
-def write_json_file(spark, uri, data):
-    """Write a JSON object to a Hadoop/local URI."""
-    context = spark.sparkContext
-    jvm = context._jvm
-    path = jvm.org.apache.hadoop.fs.Path(uri)
-    fs = path.getFileSystem(context._jsc.hadoopConfiguration())
-    fs.mkdirs(path.getParent())
-    out = fs.create(path, True)
-    try:
-        content = json.dumps(data, indent=2).encode("utf-8")
-        out.write(bytearray(content))
-    finally:
-        out.close()
+def validate_historical_dataset_id(value):
+    """Validate the namespace for an offline MBTA history backtest."""
+    match = re.fullmatch(r"mbta-history:(\d{8})-(\d{8})", value or "")
+    if not match:
+        raise ValueError("--dataset-id for MBTA history must be mbta-history:YYYYMMDD-YYYYMMDD")
+    from datetime import datetime
+
+    start = datetime.strptime(match.group(1), "%Y%m%d").date()
+    end = datetime.strptime(match.group(2), "%Y%m%d").date()
+    if start > end:
+        raise ValueError("MBTA history dataset start date must not be after its end date")
+    return value
 
 
-def read_json_file(spark, uri):
-    """Read a JSON object from a Hadoop/local URI."""
-    context = spark.sparkContext
-    jvm = context._jvm
-    path = jvm.org.apache.hadoop.fs.Path(uri)
-    fs = path.getFileSystem(context._jsc.hadoopConfiguration())
-    stream = fs.open(path)
-    try:
-        reader = jvm.java.io.BufferedReader(jvm.java.io.InputStreamReader(stream, "UTF-8"))
-        lines = []
-        while True:
-            line = reader.readLine()
-            if line is None:
-                break
-            lines.append(line)
-        return json.loads("\n".join(lines))
-    finally:
-        stream.close()
+def split_service_dates(service_dates):
+    """Split unique ISO service dates chronologically using the contractual 80% floor."""
+    dates = sorted({str(value) for value in service_dates})
+    if len(dates) < 5:
+        raise ValueError("MLlib training requires at least five distinct service dates")
+    train_count = len(dates) * 4 // 5
+    train_dates, holdout_dates = dates[:train_count], dates[train_count:]
+    if not train_dates or not holdout_dates:
+        raise ValueError("chronological split must contain training and holdout dates")
+    return train_dates, holdout_dates

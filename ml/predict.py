@@ -1,4 +1,4 @@
-"""Spark MLlib prediction pipeline for bus delay forecasts."""
+"""Apply a completed v1 model to its retained holdout rows and publish Hudi Gold."""
 
 import argparse
 import sys
@@ -8,127 +8,97 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from pyspark.ml import PipelineModel
-from pyspark.sql import functions as F, types as T
+from ml.common import FEATURE_COLUMNS, PREDICTION_COLUMNS, PREDICTION_INPUT_COLUMNS, validate_model_version
+from ml.train import MODEL_ROOT, _read_metadata
+from spark.storage import exists, session, storage_root, upsert_hudi
 
-from ml.common import (
-    GOLD_PREDICTIONS,
-    digest,
-    holdout_path,
-    metadata_path,
-    model_path,
-    prepare_features,
-    read_json_file,
-)
-from spark.storage import exists, read_hudi_snapshot, session, storage_root, upsert_hudi
+GOLD_PREDICTIONS = "gold/delay_predictions_v1"
 
 
-def parse_args():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model-version", required=True,
-                        help="Model version identifier to load and score")
-    parser.add_argument("--local-root", type=Path,
-                        help="Use a local directory instead of S3A")
-    args = parser.parse_args()
-    if not args.model_version.strip():
-        parser.error("--model-version must be non-empty")
-    return args
+def gold_predictions(scored_rows, model_version, computed_at):
+    """Project holdout model scores to the immutable Gold prediction contract."""
+    from pyspark.sql import functions as F
+
+    return scored_rows.select(
+        F.sha2(
+            F.to_json(F.array(F.lit(model_version), F.col("stop_key"))),
+            256,
+        ).alias("prediction_id"),
+        F.lit(model_version).alias("model_version"),
+        F.col("dataset_id"),
+        F.col("stop_key"),
+        F.col("route_id"),
+        F.col("trip_id"),
+        F.col("stop_id"),
+        F.col("stop_sequence").cast("int"),
+        F.col("service_date").cast("string"),
+        F.col("scheduled_arrival_at").cast("timestamp"),
+        F.expr("scheduled_arrival_at - INTERVAL 5 MINUTES").alias("forecast_at"),
+        F.col("predicted_delay_seconds").cast("double"),
+        F.lit(computed_at).cast("timestamp").alias("computed_at"),
+    ).select(*PREDICTION_COLUMNS)
 
 
-def generate_forecasts(spark, root, model_version):
-    meta_uri = metadata_path(root, model_version)
-    mod_uri = model_path(root, model_version)
-    hld_uri = holdout_path(root, model_version)
+def predict(spark, root, model_version):
+    from pyspark.ml import PipelineModel
+    from pyspark.sql import functions as F
 
-    if not exists(spark, meta_uri):
-        raise FileNotFoundError(f"Training metadata not found at {meta_uri}. Run ml/train.py first.")
-    if not exists(spark, mod_uri):
-        raise FileNotFoundError(f"Model artifact not found at {mod_uri}")
-    if not exists(spark, hld_uri):
-        raise FileNotFoundError(f"Holdout input dataset not found at {hld_uri}")
+    model_version = validate_model_version(model_version)
+    artifact_uri = f"{root}/{MODEL_ROOT}/{model_version}"
+    metadata = _read_metadata(spark, f"{artifact_uri}/metadata.json")
+    if metadata is None or metadata.get("status") != "complete":
+        raise FileNotFoundError(f"No completed training artifact for model version {model_version}")
+    if metadata.get("model_version") != model_version:
+        raise ValueError(f"Training artifact metadata does not match model version {model_version}")
+    if metadata.get("features") != list(FEATURE_COLUMNS):
+        raise ValueError(f"Training artifact {model_version} does not match the v1 feature contract")
+    model_relative = metadata.get("model_path")
+    test_relative = metadata.get("test_rows_path")
+    if model_relative != "model" or test_relative != "test_rows":
+        raise ValueError(f"Training artifact {model_version} has invalid model or test-row paths")
+    model_uri = f"{artifact_uri}/{model_relative}"
+    test_uri = f"{artifact_uri}/{test_relative}"
+    if not exists(spark, model_uri) or not exists(spark, test_uri):
+        raise ValueError(f"Completed training artifact {model_version} is missing its model or exact test rows")
 
-    metadata = read_json_file(spark, meta_uri)
-    dataset_id = metadata["dataset_id"]
-    print(f"Loaded metadata for model version {model_version} (dataset {dataset_id})")
-
-    # Load fitted model and holdout input
-    print(f"Loading pipeline model from {mod_uri}...")
-    model = PipelineModel.load(mod_uri)
-
-    print(f"Loading holdout input dataset from {hld_uri}...")
-    holdout_df = spark.read.parquet(hld_uri)
-
-    # Feature engineering
-    holdout_feat = prepare_features(holdout_df)
-
-    # Transform holdout rows to get predictions
-    scored = model.transform(holdout_feat)
-
-    # Forecast at: scheduled arrival minus 5 minutes (300 seconds)
-    # prediction_id: lowercase SHA-256 hex of [model_version, stop_key]
-    computed_at = datetime.now(timezone.utc)
-    json_repr = F.concat(F.lit('["'), F.lit(model_version), F.lit('","'), F.col("stop_key"), F.lit('"]'))
-
-    gold_df = (
-        scored.withColumn("prediction_id", F.sha2(json_repr, 256))
-        .withColumn("model_version", F.lit(model_version).cast("string"))
-        .withColumn("dataset_id", F.lit(dataset_id).cast("string"))
-        .withColumn("forecast_at", F.from_unixtime(F.unix_timestamp("scheduled_arrival_at") - 300).cast("timestamp"))
-        .withColumn("predicted_delay_seconds", F.col("predicted_delay_seconds").cast("double"))
-        .withColumn("computed_at", F.lit(computed_at).cast("timestamp"))
-        .withColumn("stop_sequence", F.col("stop_sequence").cast("int"))
-        .withColumn("service_date", F.col("service_date").cast("string"))
-    ).select(
-        "prediction_id",
-        "model_version",
-        "dataset_id",
-        "stop_key",
-        "route_id",
-        "trip_id",
-        "stop_id",
-        "stop_sequence",
-        "service_date",
-        "scheduled_arrival_at",
-        "forecast_at",
-        "predicted_delay_seconds",
-        "computed_at",
+    model = PipelineModel.load(model_uri)
+    holdout = spark.read.parquet(test_uri)
+    expected_test_columns = set(PREDICTION_INPUT_COLUMNS) | set(FEATURE_COLUMNS[2:])
+    if not expected_test_columns.issubset(holdout.columns):
+        missing = sorted(expected_test_columns - set(holdout.columns))
+        raise ValueError(f"Retained holdout rows are missing contract fields: {', '.join(missing)}")
+    computed_at = datetime.now(timezone.utc).replace(microsecond=0)
+    scored = model.transform(holdout)
+    invalid = scored.where(
+        F.col("predicted_delay_seconds").isNull()
+        | F.isnan("predicted_delay_seconds")
+        | (F.abs(F.col("predicted_delay_seconds")) > F.lit(1.7976931348623157e308))
     )
+    if invalid.limit(1).count():
+        raise ValueError("Model produced a null or non-finite predicted delay")
 
-    pred_count = gold_df.count()
-    print(f"Generated {pred_count} delay predictions for model version {model_version}")
-
-    # Write to Gold Hudi table
-    gold_uri = f"{root}/{GOLD_PREDICTIONS}"
-    print(f"Upserting predictions into Gold table at {gold_uri}...")
-    try:
-        upsert_hudi(
-            gold_df,
-            root,
-            GOLD_PREDICTIONS,
-            key="prediction_id",
-            ordering="computed_at",
-        )
-        print("Successfully upserted into Gold Hudi table")
-    except Exception as err:
-        print(f"Hudi write failed ({err}), falling back to Parquet write for local testing...")
-        try:
-            gold_df.write.mode("append").parquet(gold_uri)
-        except Exception:
-            g_dir = Path(gold_uri)
-            g_dir.mkdir(parents=True, exist_ok=True)
-            gold_df.toPandas().to_parquet(g_dir / "part-0.parquet", index=False, coerce_timestamps="us", allow_truncated_timestamps=True)
-        print("Successfully written to Parquet storage")
-
-    return gold_df
+    gold = gold_predictions(scored, model_version, computed_at)
+    upsert_hudi(
+        gold,
+        root,
+        GOLD_PREDICTIONS,
+        key="prediction_id",
+        ordering="computed_at",
+    )
+    print(f"Published holdout predictions for model {model_version} to {root}/{GOLD_PREDICTIONS}")
+    return gold
 
 
 def main():
-    args = parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model-version", required=True)
+    parser.add_argument("--local-root", type=Path, help="Use an isolated local Hudi directory")
+    args = parser.parse_args()
     root = storage_root(args.local_root)
-    spark = session("IL14 ML Delay Prediction", root)
+    spark = session("IL14 MLlib delay predictions", root)
     spark.sparkContext.setLogLevel("WARN")
     try:
-        generate_forecasts(spark, root, model_version=args.model_version)
+        predict(spark, root, args.model_version)
     finally:
         spark.stop()
 
