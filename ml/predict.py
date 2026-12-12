@@ -9,7 +9,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ml.common import FEATURE_COLUMNS, PREDICTION_COLUMNS, PREDICTION_INPUT_COLUMNS, validate_model_version
-from ml.train import MODEL_ROOT, _read_metadata
+from ml.train import MODEL_ROOT, _read_metadata, holdout_metrics
 from spark.storage import exists, session, storage_root, upsert_hudi
 
 GOLD_PREDICTIONS = "gold/delay_predictions_v1"
@@ -68,25 +68,58 @@ def predict(spark, root, model_version):
         missing = sorted(expected_test_columns - set(holdout.columns))
         raise ValueError(f"Retained holdout rows are missing contract fields: {', '.join(missing)}")
     computed_at = datetime.now(timezone.utc).replace(microsecond=0)
-    scored = model.transform(holdout)
-    invalid = scored.where(
-        F.col("predicted_delay_seconds").isNull()
-        | F.isnan("predicted_delay_seconds")
-        | (F.abs(F.col("predicted_delay_seconds")) > F.lit(1.7976931348623157e308))
-    )
-    if invalid.limit(1).count():
-        raise ValueError("Model produced a null or non-finite predicted delay")
+    scored = model.transform(holdout).persist()
+    try:
+        invalid = scored.where(
+            F.col("predicted_delay_seconds").isNull()
+            | F.isnan("predicted_delay_seconds")
+            | (F.abs(F.col("predicted_delay_seconds")) > F.lit(1.7976931348623157e308))
+        )
+        if invalid.limit(1).count():
+            raise ValueError("Model produced a null or non-finite predicted delay")
 
-    gold = gold_predictions(scored, model_version, computed_at)
-    upsert_hudi(
-        gold,
-        root,
-        GOLD_PREDICTIONS,
-        key="prediction_id",
-        ordering="computed_at",
-    )
-    print(f"Published holdout predictions for model {model_version} to {root}/{GOLD_PREDICTIONS}")
-    return gold
+        metrics = holdout_metrics(scored)
+        gold = gold_predictions(scored, model_version, computed_at).persist()
+        try:
+            prediction_count = gold.count()
+            unique_prediction_ids = gold.select("prediction_id").distinct().count()
+            if gold.where(F.col("prediction_id").isNull()).limit(1).count():
+                raise ValueError("Model produced a null prediction_id")
+            if prediction_count != unique_prediction_ids:
+                raise ValueError("Prediction rows contain duplicate prediction_id values")
+            upsert_hudi(
+                gold,
+                root,
+                GOLD_PREDICTIONS,
+                key="prediction_id",
+                ordering="computed_at",
+            )
+            print(f"PREDICTION_COUNT={prediction_count}")
+            print(f"UNIQUE_PREDICTION_IDS={unique_prediction_ids}")
+            print(f"MODEL_MAE_SECONDS={metrics['model_mae_seconds']:.6f}")
+            print(
+                "ZERO_DELAY_BASELINE_MAE_SECONDS="
+                f"{metrics['zero_delay_baseline_mae_seconds']:.6f}"
+            )
+            print(
+                f"MODEL_MAE_WITHOUT_EXTREME_DELAYS_SECONDS="
+                f"{metrics['model_mae_without_extreme_delays_seconds']:.6f}; "
+                f"ROWS={metrics['holdout_rows_without_extreme_delays']}; "
+                f"THRESHOLD_SECONDS=+/-{metrics['extreme_delay_threshold_seconds']}"
+            )
+            print(
+                "ZERO_DELAY_BASELINE_MAE_WITHOUT_EXTREME_DELAYS_SECONDS="
+                f"{metrics['zero_delay_baseline_mae_without_extreme_delays_seconds']:.6f}"
+            )
+            print(
+                f"Published holdout predictions for model {model_version} to "
+                f"{root}/{GOLD_PREDICTIONS}"
+            )
+            return gold
+        finally:
+            gold.unpersist()
+    finally:
+        scored.unpersist()
 
 
 def main():

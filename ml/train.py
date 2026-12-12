@@ -32,6 +32,13 @@ from spark.storage import SILVER_DELAYS, exists, hadoop_path, read_hudi_snapshot
 MODEL_ROOT = "models/delay_v1"
 MODEL_COLUMNS = ("scheduled_local_hour", "scheduled_local_day_of_week")
 DATASET_ID_PATTERN = re.compile(r"^sim:[a-z0-9]+(?:-[a-z0-9]+)*$")
+OBSERVED_SILVER_DELAYS = "silver/mbta_observed_stop_delays_v1"
+OBSERVED_DATASET_ID = "mbta-observed"
+OBSERVED_INPUT_COLUMNS = (
+    "dataset_id", "stop_key", "route_id", "trip_id", "stop_id", "stop_sequence",
+    "service_date", "actual_arrival_at", "scheduled_arrival_at", "delay_seconds",
+)
+EXTREME_DELAY_THRESHOLD_SECONDS = 1800
 
 
 def model_pipeline():
@@ -76,6 +83,33 @@ def zero_delay_baseline_mae(holdout_rows):
     return float(evaluator.evaluate(baseline))
 
 
+def holdout_metrics(scored_rows):
+    from pyspark.ml.evaluation import RegressionEvaluator
+    from pyspark.sql import functions as F
+
+    evaluator = RegressionEvaluator(
+        labelCol="delay_seconds",
+        predictionCol="predicted_delay_seconds",
+        metricName="mae",
+    )
+    ordinary_rows = scored_rows.where(
+        F.abs(F.col("delay_seconds")) <= F.lit(EXTREME_DELAY_THRESHOLD_SECONDS)
+    )
+    ordinary_count = ordinary_rows.count()
+    if ordinary_count == 0:
+        raise ValueError("Holdout has no rows within the +/-1800 second delay threshold")
+    return {
+        "model_mae_seconds": float(evaluator.evaluate(scored_rows)),
+        "zero_delay_baseline_mae_seconds": zero_delay_baseline_mae(scored_rows),
+        "model_mae_without_extreme_delays_seconds": float(evaluator.evaluate(ordinary_rows)),
+        "zero_delay_baseline_mae_without_extreme_delays_seconds": zero_delay_baseline_mae(
+            ordinary_rows
+        ),
+        "holdout_rows_without_extreme_delays": ordinary_count,
+        "extreme_delay_threshold_seconds": EXTREME_DELAY_THRESHOLD_SECONDS,
+    }
+
+
 def latest_simulated_rows(spark, root, dataset_id):
     from pyspark.sql import functions as F
     from pyspark.sql.window import Window
@@ -94,6 +128,62 @@ def latest_simulated_rows(spark, root, dataset_id):
     return add_schedule_features(latest_rows).withColumn(
         "delay_seconds", F.col("delay_seconds").cast("double")
     )
+
+
+def observed_silver_rows(spark, root):
+    from pyspark.sql import functions as F
+
+    path = f"{root}/{OBSERVED_SILVER_DELAYS}"
+    source = read_hudi_snapshot(spark, path)
+    required = {
+        "stop_key",
+        "service_date",
+        "route_id",
+        "trip_id",
+        "stop_id",
+        "stop_sequence",
+        "actual_arrival_at",
+        "scheduled_arrival_at",
+        "delay_seconds",
+    }
+    missing = sorted(required - set(source.columns))
+    if missing:
+        raise ValueError(f"Observed Silver is missing columns: {', '.join(missing)}")
+
+    rows = source.select(
+        F.lit(OBSERVED_DATASET_ID).alias("dataset_id"),
+        F.col("stop_key").cast("string").alias("stop_key"),
+        F.col("route_id").cast("string").alias("route_id"),
+        F.col("trip_id").cast("string").alias("trip_id"),
+        F.col("stop_id").cast("string").alias("stop_id"),
+        F.col("stop_sequence").cast("int").alias("stop_sequence"),
+        F.col("service_date").cast("string").alias("service_date"),
+        F.col("actual_arrival_at").cast("timestamp").alias("actual_arrival_at"),
+        F.col("scheduled_arrival_at").cast("timestamp").alias("scheduled_arrival_at"),
+        F.col("delay_seconds").cast("double").alias("delay_seconds"),
+    )
+    required_output = (
+        "stop_key", "service_date", "route_id", "trip_id", "stop_id", "stop_sequence",
+        "actual_arrival_at", "scheduled_arrival_at", "delay_seconds",
+    )
+    invalid = None
+    for column in required_output:
+        condition = F.col(column).isNull()
+        invalid = condition if invalid is None else invalid | condition
+    delay_difference = (
+        F.col("actual_arrival_at").cast("double")
+        - F.col("scheduled_arrival_at").cast("double")
+        - F.col("delay_seconds")
+    )
+    invalid = invalid | F.isnan("delay_seconds") | (
+        F.abs(delay_difference) > F.lit(1e-6)
+    )
+    if rows.where(invalid).limit(1).count():
+        raise ValueError(
+            "Observed Silver contains null required values or delay_seconds does not equal "
+            "actual_arrival_at minus scheduled_arrival_at"
+        )
+    return add_schedule_features(rows)
 
 
 def _read_metadata(spark, uri):
@@ -144,7 +234,6 @@ def train(
     gtfs_stop_times=None,
     historical_columns=None,
 ):
-    from pyspark.ml.evaluation import RegressionEvaluator
     from pyspark.sql import functions as F
 
     model_version = validate_model_version(model_version)
@@ -156,6 +245,17 @@ def train(
             "type": "silver_hudi",
             "path": f"{root}/{SILVER_DELAYS}",
             "filters": {"dataset_id": dataset_id, "kind": "simulated"},
+        }
+    elif source_mode == "mbta-observed":
+        if dataset_id != OBSERVED_DATASET_ID:
+            raise ValueError(
+                f"Observed Silver uses {OBSERVED_DATASET_ID!r} as provenance, not a source filter"
+            )
+        input_columns = OBSERVED_INPUT_COLUMNS
+        source_manifest = {
+            "type": "observed_silver_hudi",
+            "path": f"{root}/{OBSERVED_SILVER_DELAYS}",
+            "filters": {},
         }
     elif source_mode == "mbta-history":
         validate_historical_dataset_id(dataset_id)
@@ -171,6 +271,8 @@ def train(
 
     if source_mode == "silver":
         delays = latest_simulated_rows(spark, root, dataset_id)
+    elif source_mode == "mbta-observed":
+        delays = observed_silver_rows(spark, root)
     else:
         columns = historical_columns or HistoricalColumnConfig()
         delays = historical_mbta_rows(
@@ -192,17 +294,12 @@ def train(
         fitted = model_pipeline().fit(train_rows)
         evaluated = fitted.transform(holdout_rows).persist()
         try:
-            evaluator = RegressionEvaluator(
-                labelCol="delay_seconds",
-                predictionCol="predicted_delay_seconds",
-                metricName="mae",
-            )
-            model_mae = float(evaluator.evaluate(evaluated))
-            baseline_mae = zero_delay_baseline_mae(holdout_rows)
-            if not math.isfinite(model_mae) or not math.isfinite(baseline_mae):
-                raise ValueError("Model and baseline MAE must be finite values")
-            if model_mae < 0 or baseline_mae < 0:
-                raise ValueError("Model and baseline MAE must be non-negative")
+            metrics = holdout_metrics(evaluated)
+            for name, value in metrics.items():
+                if isinstance(value, float) and not math.isfinite(value):
+                    raise ValueError(f"Training metric {name} must be finite")
+                if isinstance(value, float) and value < 0:
+                    raise ValueError(f"Training metric {name} must be non-negative")
 
             train_count = train_rows.count()
             holdout_count = holdout_rows.count()
@@ -227,8 +324,7 @@ def train(
                 "algorithm": "RandomForestRegressor",
                 "seed": 42,
                 "metrics": {
-                    "model_mae_seconds": model_mae,
-                    "zero_delay_baseline_mae_seconds": baseline_mae,
+                    **metrics,
                 },
                 "model_path": "model",
                 "test_rows_path": "test_rows",
@@ -240,8 +336,18 @@ def train(
             if not final_fs.rename(stage_path, final_path):
                 raise IOError(f"Could not publish staged model artifact to {artifact_uri}")
             print(
-                f"Completed model {model_version}: holdout MAE={model_mae:.3f}s, "
-                f"zero-delay baseline MAE={baseline_mae:.3f}s"
+                f"TRAIN_DATES={','.join(train_dates)}"
+            )
+            print(
+                f"HOLDOUT_DATES={','.join(holdout_dates)}; TRAIN_ROWS={train_count}; "
+                f"HOLDOUT_ROWS={holdout_count}"
+            )
+            print(
+                f"Completed model {model_version}: holdout MAE="
+                f"{metrics['model_mae_seconds']:.3f}s, zero-delay baseline MAE="
+                f"{metrics['zero_delay_baseline_mae_seconds']:.3f}s, MAE without "
+                f"extreme delays={metrics['model_mae_without_extreme_delays_seconds']:.3f}s "
+                f"on {metrics['holdout_rows_without_extreme_delays']} rows"
             )
             return artifact_uri
         finally:
@@ -252,11 +358,11 @@ def train(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset-id", required=True)
+    parser.add_argument("--dataset-id")
     parser.add_argument("--model-version", required=True)
     parser.add_argument(
         "--source",
-        choices=("silver", "mbta-history"),
+        choices=("silver", "mbta-history", "mbta-observed"),
         default="silver",
         help="Use simulated Silver rows or the offline historical MBTA Parquet sources",
     )
@@ -276,6 +382,16 @@ def main():
     )
     parser.add_argument("--local-root", type=Path, help="Use an isolated local Hudi directory")
     args = parser.parse_args()
+    if args.source == "mbta-observed":
+        if args.dataset_id not in (None, OBSERVED_DATASET_ID):
+            parser.error(
+                f"--dataset-id is not a source filter in observed mode; use {OBSERVED_DATASET_ID}"
+            )
+        dataset_id = OBSERVED_DATASET_ID
+    else:
+        if not args.dataset_id:
+            parser.error("--dataset-id is required unless --source mbta-observed is selected")
+        dataset_id = args.dataset_id
     if args.source == "mbta-history" and (not args.event_parquet or not args.gtfs_stop_times):
         parser.error("--source mbta-history requires --event-parquet (repeatable) and --gtfs-stop-times")
     try:
@@ -289,7 +405,7 @@ def main():
         train(
             spark,
             root,
-            args.dataset_id,
+            dataset_id,
             args.model_version,
             source_mode=args.source,
             event_files=args.event_parquet,

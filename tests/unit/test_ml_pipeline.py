@@ -129,6 +129,73 @@ def test_schedule_features_do_not_leak_observed_arrival(local_spark):
     assert featured[0].delay_seconds != featured[1].delay_seconds
 
 
+def test_observed_silver_adapter_uses_source_path_and_keeps_actual_arrival_out_of_features(
+    local_spark, monkeypatch
+):
+    from ml.train import (
+        OBSERVED_DATASET_ID,
+        OBSERVED_SILVER_DELAYS,
+        observed_silver_rows,
+    )
+    from pyspark.sql import types as T
+
+    schema = T.StructType([
+        T.StructField("stop_key", T.StringType()),
+        T.StructField("service_date", T.DateType()),
+        T.StructField("route_id", T.StringType()),
+        T.StructField("trip_id", T.StringType()),
+        T.StructField("stop_id", T.StringType()),
+        T.StructField("stop_sequence", T.IntegerType()),
+        T.StructField("actual_arrival_at", T.TimestampType()),
+        T.StructField("scheduled_arrival_at", T.TimestampType()),
+        T.StructField("delay_seconds", T.LongType()),
+    ])
+    source = local_spark.createDataFrame([
+        ("stop-1", datetime(2026, 11, 16).date(), "1", "trip-1", "a", 3,
+         datetime(2026, 11, 16, 15, 5), datetime(2026, 11, 16, 15), 300),
+        ("stop-2", datetime(2026, 11, 16).date(), "1", "trip-2", "b", 3,
+         datetime(2026, 11, 16, 15, 20), datetime(2026, 11, 16, 15), 1200),
+    ], schema)
+    paths = []
+    monkeypatch.setattr(
+        "ml.train.read_hudi_snapshot",
+        lambda spark, path: paths.append(path) or source,
+    )
+
+    rows = observed_silver_rows(local_spark, "s3a://il14").select(
+        "dataset_id", "stop_key", "actual_arrival_at", *FEATURE_COLUMNS, "delay_seconds"
+    ).orderBy("stop_key").collect()
+
+    assert paths == [f"s3a://il14/{OBSERVED_SILVER_DELAYS}"]
+    assert [row.dataset_id for row in rows] == [OBSERVED_DATASET_ID, OBSERVED_DATASET_ID]
+    assert rows[0].actual_arrival_at != rows[1].actual_arrival_at
+    assert rows[0][3:7] == rows[1][3:7]
+    assert [row.delay_seconds for row in rows] == [300.0, 1200.0]
+    assert "actual_arrival_at" not in FEATURE_COLUMNS
+
+
+def test_holdout_metrics_reports_mae_with_and_without_extreme_delays(local_spark):
+    from ml.train import holdout_metrics
+    from pyspark.sql import types as T
+
+    rows = local_spark.createDataFrame([
+        (100.0, 110.0),
+        (-2000.0, -1900.0),
+        (2200.0, 2100.0),
+    ], T.StructType([
+        T.StructField("delay_seconds", T.DoubleType(), False),
+        T.StructField("predicted_delay_seconds", T.DoubleType(), False),
+    ]))
+
+    metrics = holdout_metrics(rows)
+
+    assert metrics["model_mae_seconds"] == pytest.approx(70.0)
+    assert metrics["zero_delay_baseline_mae_seconds"] == pytest.approx(4300 / 3)
+    assert metrics["model_mae_without_extreme_delays_seconds"] == pytest.approx(10.0)
+    assert metrics["zero_delay_baseline_mae_without_extreme_delays_seconds"] == pytest.approx(100.0)
+    assert metrics["holdout_rows_without_extreme_delays"] == 1
+
+
 @pytest.fixture(scope="module")
 def local_spark():
     pytest.importorskip("pyspark")
