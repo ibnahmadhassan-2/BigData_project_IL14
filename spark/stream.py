@@ -70,7 +70,7 @@ def start_query(records, *, name, checkpoint, process_batch, trigger, interval):
     return writer.trigger(processingTime=interval).start()
 
 
-def start_stream(spark, *, source, trigger, root):
+def start_stream(spark, *, source, trigger, root, monitoring=None):
     bootstrap = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
     if source == "mbta":
         predictions_topic = os.environ.get("KAFKA_PREDICTIONS_TOPIC", "predictions_arrets")
@@ -95,11 +95,14 @@ def start_stream(spark, *, source, trigger, root):
             else:
                 silver, rejected = process_stops(batch, gtfs) if gtfs else process_positions(batch)
                 prepared = perf_counter()
-                upsert_hudi(silver, root, table, key="event_id", ordering="kafka_offset")
+                committed = upsert_hudi(silver, root, table, key="event_id", ordering="kafka_offset")
                 hudi_written = perf_counter()
-                write_quarantine(spark, rejected, root)
+                rejected_count = write_quarantine(spark, rejected, root)
                 if source == "positions":
                     finished = perf_counter()
+                    if monitoring is not None:
+                        monitoring.record_history(epoch, rejected_count, committed,
+                                                  round((hudi_written - prepared) * 1000))
                     print(
                         f"Position batch timings batch={epoch} "
                         f"prepare_ms={(prepared - started) * 1000:.0f} "
@@ -168,13 +171,20 @@ def main():
     spark = session(f"IL14 Silver {args.source}", root, **spark_options)
     spark.sparkContext.setLogLevel("WARN")
     queries = []
+    monitoring = None
 
     def stop_requested(_signal, _frame):
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop_requested)
     try:
-        queries.append(start_stream(spark, source=args.source, trigger=args.trigger, root=root))
+        if args.publish_positions and os.environ.get("IL14_PIPELINE_METRICS") == "true":
+            from spark.monitoring import PipelineMonitor
+
+            monitoring = PipelineMonitor(parse_db_credentials())
+            spark.streams.addListener(monitoring)
+        queries.append(start_stream(spark, source=args.source, trigger=args.trigger, root=root,
+                                    monitoring=monitoring))
         if args.publish_positions:
             queries.append(start_positions_serving_stream(spark, trigger=args.trigger, root=root))
         if len(queries) > 1 and args.trigger == "continuous":
@@ -192,7 +202,11 @@ def main():
                 if query.isActive:
                     query.stop()
         finally:
-            spark.stop()
+            try:
+                spark.stop()
+            finally:
+                if monitoring is not None:
+                    monitoring.close()
 
 
 if __name__ == "__main__":

@@ -50,7 +50,7 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" .
           docker run --rm --network none "$spark_image" python -c \
-            'from grafana.refresh_serving import refresh; from ml import train'
+            'from grafana.refresh_serving import refresh; from ml import train; from spark.monitoring import PipelineMonitor'
           docker run --rm --network none "$spark_image" python -m spark.offline
           docker run --rm --network none "$spark_image" python -m spark.mbta_fixture
 

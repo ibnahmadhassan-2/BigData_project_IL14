@@ -127,6 +127,7 @@ def write_quarantine(spark, rows, root):
         {"ignoreNullFields": "false", "timestampFormat": "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX"},
     ).alias("payload")
     records = rows.select("kafka_topic", "kafka_partition", "kafka_offset", payload)
+    written = 0
     for row in records.toLocalIterator():
         relative = f"quarantine/spark/{row.kafka_topic}/{row.kafka_partition}/{row.kafka_offset}.json"
         fs, path = hadoop_path(spark, f"{root}/{relative}")
@@ -136,3 +137,5 @@ def write_quarantine(spark, rows, root):
             output.write(bytearray((row.payload + "\n").encode("utf-8")))
         finally:
             output.close()
+        written += 1
+    return written
