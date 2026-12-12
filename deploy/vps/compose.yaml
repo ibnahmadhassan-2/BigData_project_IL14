@@ -16,7 +16,7 @@ x-producer: &producer
   restart: unless-stopped
   mem_limit: 256m
   logging: *logging
-  environment:
+  environment: &producer-env
     KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?Set the existing IL-14 Kafka listener}
     MBTA_ROUTES: ${MBTA_ROUTES:-1}
     MBTA_API_KEY: ${MBTA_API_KEY:-}
@@ -46,6 +46,9 @@ x-stream-env: &stream-env
 services:
   producer-positions:
     <<: *producer
+    environment:
+      <<: *producer-env
+      MBTA_POLL_INTERVAL: ${IL14_POSITION_POLL_SECONDS:-5}
     command: ["python", "-m", "kafka_ingestion.producer"]
 
   producer-stop-times:

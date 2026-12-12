@@ -58,6 +58,9 @@ def create_producer():
 
 
 def main():
+    if POLL_INTERVAL <= 0:
+        raise ValueError("MBTA_POLL_INTERVAL must be a positive number of seconds")
+
     schema = json.loads(
         SCHEMA_PATH.read_text(encoding="utf-8")
     )
