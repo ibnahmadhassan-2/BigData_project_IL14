@@ -44,13 +44,30 @@ docker compose -f deploy/vps/compose.yaml --env-file .env.vps logs --tail=60 \
   producer-positions producer-stop-times spark-positions spark-mbta serving-refresh
 ```
 
-Track the timestamps in PostgreSQL across two refreshes while buses are active:
+Track the timestamps in PostgreSQL across two live batches while buses are active:
 
 ```bash
 docker compose -f deploy/vps/compose.yaml --env-file .env.vps exec -T postgres \
   psql -U postgres -d il14 -c \
   "SELECT route_id, count(*) AS vehicles, max(vehicle_timestamp) AS latest_position
    FROM il14_latest_vehicle_positions GROUP BY route_id;"
+```
+
+On the VPS, `spark-positions` runs two queries in one Spark process with
+two local worker threads and fair scheduling. The Hudi history query keeps
+its ten-second trigger and existing checkpoint. The PostgreSQL query uses a
+three-second trigger and `checkpoints/silver/vehicle_positions_postgres_v1`.
+Both validate the Kafka records independently. The live query starts at the
+latest Kafka offsets if its checkpoint is new and resumes that checkpoint
+after a restart. A position can reach PostgreSQL before Hudi commits it.
+
+The dashboard refresh skips the position table and continues to refresh the
+hourly metrics and ML outputs. Use the following to compare the live and
+history batch durations:
+
+```bash
+docker logs --since=5m il14-app-spark-positions-1 2>&1 |
+  grep -E 'Position (serving )?batch timings'
 ```
 
 Verify a fresh Route 1 bus on the map, then restart `spark-positions` and check
@@ -78,3 +95,16 @@ The daily Airflow DAGs can use the same one-off commands once integrated.
 The historical observed-arrival jobs currently take local input and output
 paths. They and the Grafana panels for observed Gold are separate from the
 live startup.
+
+## CI and release images
+
+The [CI workflow](../../.github/workflows/ci.yml) checks pull requests targeting
+`main` and pushes to `stream`. It validates Compose, builds both images and
+runs the Spark fixtures inside the built Spark image. A successful run on
+`main` publishes the same tested images to GitHub Container Registry using
+the full commit SHA as the tag.
+
+Compose can select those registry images with `IL14_IMAGE_PREFIX` set to
+`ghcr.io/hassanibnahmad/bigdata_project_il14` and `IL14_IMAGE_TAG` set to the
+release commit SHA. The existing manual build commands keep their local image
+names by default. CI requires no Kafka, MinIO, or VPS credentials.

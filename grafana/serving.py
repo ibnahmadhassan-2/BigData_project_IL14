@@ -11,7 +11,7 @@ TABLE_SPECS = {
         ),
         "timestamps": ("vehicle_timestamp", "ingested_at", "kafka_timestamp"),
         "ddl": """CREATE TABLE IF NOT EXISTS public.il14_latest_vehicle_positions (
-            event_id TEXT PRIMARY KEY, source TEXT NOT NULL, vehicle_id TEXT NOT NULL,
+            event_id TEXT NOT NULL, source TEXT NOT NULL, vehicle_id TEXT PRIMARY KEY,
             route_id TEXT NOT NULL, trip_id TEXT NOT NULL, latitude DOUBLE PRECISION NOT NULL,
             longitude DOUBLE PRECISION NOT NULL, vehicle_timestamp TIMESTAMPTZ NOT NULL,
             ingested_at TIMESTAMPTZ NOT NULL, kafka_topic TEXT NOT NULL,
@@ -131,10 +131,15 @@ OPTIONAL_SOURCES = {
 }
 
 
-def source_paths(root, exists):
-    """Require position/hourly sources while allowing absent ML/stop-delay snapshots."""
+POSITIONS_RELATION = "il14_latest_vehicle_positions"
+
+
+def source_paths(root, exists, *, refresh_positions=True):
+    """Resolve Hudi sources for the relations owned by this refresh."""
     paths = {}
     for relation, relative in SOURCE_PATHS.items():
+        if relation == POSITIONS_RELATION and not refresh_positions:
+            continue
         uri = f"{root.rstrip('/')}/{relative}"
         present = exists(uri)
         if not present and relation not in OPTIONAL_SOURCES:
@@ -181,16 +186,20 @@ def _insert_sql(relation, stage_name):
     )
 
 
-def refresh_transaction(connection, stage_tables):
-    """Replace all serving relations atomically from completed staging tables."""
-    if set(stage_tables) != set(TABLE_SPECS):
-        raise ValueError("A refresh must provide a stage entry for each serving relation")
+def refresh_transaction(connection, stage_tables, *, refresh_positions=True):
+    """Replace the selected serving relations atomically from completed staging tables."""
+    relations = tuple(
+        relation for relation in TABLE_SPECS
+        if refresh_positions or relation != POSITIONS_RELATION
+    )
+    if set(stage_tables) != set(relations):
+        raise ValueError("A refresh must provide a stage entry for each selected serving relation")
     statement = connection.createStatement()
     connection.setAutoCommit(False)
     try:
-        for relation, spec in TABLE_SPECS.items():
-            statement.executeUpdate(spec["ddl"])
-        for relation in TABLE_SPECS:
+        for relation in relations:
+            statement.executeUpdate(TABLE_SPECS[relation]["ddl"])
+        for relation in relations:
             statement.executeUpdate(f"DELETE FROM {_target(relation)}")
             stage_name = stage_tables[relation]
             if stage_name is not None:

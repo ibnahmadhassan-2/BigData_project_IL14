@@ -19,6 +19,7 @@ RUN set -eu; spark_jars=$(python -c 'from pathlib import Path; import pyspark; p
       org/apache/spark/spark-sql-kafka-0-10_2.12/3.5.9/spark-sql-kafka-0-10_2.12-3.5.9.jar \
       org/apache/spark/spark-token-provider-kafka-0-10_2.12/3.5.9/spark-token-provider-kafka-0-10_2.12-3.5.9.jar \
       org/apache/kafka/kafka-clients/3.4.1/kafka-clients-3.4.1.jar \
+      org/postgresql/postgresql/42.7.10/postgresql-42.7.10.jar \
       org/apache/commons/commons-pool2/2.11.1/commons-pool2-2.11.1.jar \
       org/apache/hudi/hudi-spark3.5-bundle_2.12/1.1.1/hudi-spark3.5-bundle_2.12-1.1.1.jar \
       org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar \
@@ -27,8 +28,8 @@ RUN set -eu; spark_jars=$(python -c 'from pathlib import Path; import pyspark; p
        -o "$spark_jars/${artifact##*/}"; done
 COPY contracts contracts
 COPY spark spark
-COPY grafana/refresh_serving.py grafana/init_db.sql grafana/
-COPY ml/common.py ml/common.py
+COPY grafana/refresh_serving.py grafana/serving.py grafana/
+COPY ml ml
 COPY deploy/vps/refresh.sh /app/refresh.sh
 # The serving refresh imports ml.common, which loads PySpark MLlib.
 RUN pip install --no-cache-dir "numpy>=1.26,<2"

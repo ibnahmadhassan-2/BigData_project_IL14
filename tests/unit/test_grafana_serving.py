@@ -424,3 +424,24 @@ def test_refresh_rolls_back_if_any_relation_insert_fails():
         refresh_transaction(connection, stages)
     assert connection.commits == 0
     assert connection.rollbacks == 1
+
+
+def test_vps_reporting_refresh_skips_live_position_source_and_table():
+    from grafana.serving import POSITIONS_RELATION
+
+    def exists(uri):
+        assert not uri.endswith("/silver/vehicle_positions_v1")
+        return uri.endswith("/gold/route_hourly_v1")
+
+    paths = source_paths("s3a://il14", exists, refresh_positions=False)
+    assert POSITIONS_RELATION not in paths
+
+    connection = FakeConnection()
+    stages = {name: None for name in TABLE_SPECS if name != POSITIONS_RELATION}
+    refresh_transaction(connection, stages, refresh_positions=False)
+    assert connection.commits == 1
+    assert all(POSITIONS_RELATION not in sql for sql in connection.statement.statements)
+    assert any(
+        'DELETE FROM public."il14_observed_route_hourly"' == sql
+        for sql in connection.statement.statements
+    )

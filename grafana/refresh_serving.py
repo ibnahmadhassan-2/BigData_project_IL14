@@ -11,7 +11,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from grafana.serving import TABLE_SPECS, refresh_transaction, source_paths
+from grafana.serving import POSITIONS_RELATION, TABLE_SPECS, refresh_transaction, source_paths
 from spark.storage import exists, read_hudi_snapshot, session, storage_root
 
 FRAME_TYPES = {
@@ -434,11 +434,11 @@ def _join_model_evaluation_rows(test_rows, predictions, model_version, expected_
     )
 
 
-def source_frames(spark, root, model_version):
+def source_frames(spark, root, model_version, *, refresh_positions=True):
     from pyspark.sql import functions as F
     from pyspark.sql.window import Window
 
-    paths = source_paths(root, lambda uri: exists(spark, uri))
+    paths = source_paths(root, lambda uri: exists(spark, uri), refresh_positions=refresh_positions)
     empty_schemas = {
         "il14_delay_predictions": _prediction_schema(),
         "il14_stop_delays": _stop_delay_schema(),
@@ -460,15 +460,15 @@ def source_frames(spark, root, model_version):
     frames["il14_model_evaluation"] = _model_evaluation_rows(
         spark, root, frames["il14_delay_predictions"]
     )
-    position = frames["il14_latest_vehicle_positions"]
-    latest = Window.partitionBy("vehicle_id").orderBy(
-        F.desc("vehicle_timestamp"), F.desc("event_id"),
-    )
-    frames["il14_latest_vehicle_positions"] = (
-        position.withColumn("_latest", F.row_number().over(latest))
-        .where(F.col("_latest") == 1)
-        .drop("_latest")
-    )
+    if refresh_positions:
+        latest = Window.partitionBy("vehicle_id").orderBy(
+            F.desc("vehicle_timestamp"), F.desc("event_id"),
+        )
+        frames[POSITIONS_RELATION] = (
+            frames[POSITIONS_RELATION].withColumn("_latest", F.row_number().over(latest))
+            .where(F.col("_latest") == 1)
+            .drop("_latest")
+        )
     return frames
 
 
@@ -479,8 +479,8 @@ def _required_env(name):
     return value
 
 
-def refresh(spark, root, jdbc_url, db_user, db_password, model_version):
-    frames = source_frames(spark, root, model_version)
+def refresh(spark, root, jdbc_url, db_user, db_password, model_version, *, refresh_positions=True):
+    frames = source_frames(spark, root, model_version, refresh_positions=refresh_positions)
     stage_tables = {}
     for relation, frame in frames.items():
         if frame.limit(1).count() == 0:
@@ -504,7 +504,7 @@ def refresh(spark, root, jdbc_url, db_user, db_password, model_version):
 
     connection = spark._jvm.java.sql.DriverManager.getConnection(jdbc_url, db_user, db_password)
     try:
-        refresh_transaction(connection, stage_tables)
+        refresh_transaction(connection, stage_tables, refresh_positions=refresh_positions)
     finally:
         connection.close()
 
@@ -521,7 +521,10 @@ def main():
     spark = session("IL14 Grafana serving refresh", root)
     spark.sparkContext.setLogLevel("WARN")
     try:
-        refresh(spark, root, jdbc_url, db_user, db_password, model_version)
+        refresh(
+            spark, root, jdbc_url, db_user, db_password, model_version,
+            refresh_positions=os.environ.get("IL14_REFRESH_POSITIONS", "true").lower() != "false",
+        )
         print("Committed Grafana serving refresh")
     finally:
         spark.stop()

@@ -10,24 +10,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-hadoop_home = r"C:\Users\PC\.gemini\antigravity\scratch\hadoop"
-os.environ["HADOOP_HOME"] = hadoop_home
-os.environ["PATH"] = os.path.join(hadoop_home, "bin") + os.pathsep + os.environ.get("PATH", "")
-
-python_exe = sys.executable.replace("\\", "/")
-os.environ["SPARK_LOCAL_IP"] = "127.0.0.1"
-os.environ["PYSPARK_PYTHON"] = python_exe
-os.environ["PYSPARK_DRIVER_PYTHON"] = python_exe
-
 import pytest
 from pyspark.sql import Row, SparkSession
 
-from grafana.refresh_serving import (
-    parse_db_credentials,
-    get_latest_positions,
-    get_route_hourly,
-    get_delay_predictions,
-)
+from spark.position_serving import latest_position_rows, parse_db_credentials
 
 
 def test_parse_db_credentials_jdbc():
@@ -67,7 +53,7 @@ def spark():
     session.stop()
 
 
-def test_get_latest_positions_deduplication(spark, tmp_path):
+def test_live_position_writer_keeps_latest_per_vehicle(spark):
     # Two events for same vehicle, different timestamps
     rows = [
         Row(
@@ -102,19 +88,8 @@ def test_get_latest_positions_deduplication(spark, tmp_path):
         ),
     ]
     pos_df = spark.createDataFrame(rows)
-    pos_dir = tmp_path / "silver" / "vehicle_positions_v1"
-    pos_dir.parent.mkdir(parents=True, exist_ok=True)
-    pos_df.write.parquet(str(pos_dir))
-
-    latest = get_latest_positions(spark, str(tmp_path))
+    latest = latest_position_rows(pos_df)
     assert len(latest) == 1
-    # Check that evt_new won
     assert latest[0][0] == "bus_1"
     assert latest[0][1] == "evt_new"
     assert latest[0][5] == 42.36
-
-
-def test_get_delay_predictions_absent_path_returns_empty(spark, tmp_path):
-    # Absent prediction path should gracefully return empty list
-    preds = get_delay_predictions(spark, str(tmp_path))
-    assert preds == []
