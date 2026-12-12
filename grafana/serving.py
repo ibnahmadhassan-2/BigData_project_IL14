@@ -33,6 +33,45 @@ TABLE_SPECS = {
             simulated_mean_delay_seconds DOUBLE PRECISION,
             computed_at TIMESTAMPTZ NOT NULL)""",
     },
+    "il14_observed_route_hourly": {
+        "columns": (
+            "metric_id", "dataset_id", "service_date", "route_id", "hour_start",
+            "matched_visit_count", "early_visit_count", "on_time_visit_count",
+            "late_visit_count", "early_pct", "on_time_pct", "late_pct",
+            "mean_delay_seconds", "median_delay_seconds", "p90_delay_seconds",
+            "max_delay_seconds", "early_tolerance_seconds", "late_tolerance_seconds",
+            "computed_at",
+        ),
+        "timestamps": ("hour_start", "computed_at"),
+        "ddl": """CREATE TABLE IF NOT EXISTS public.il14_observed_route_hourly (
+            metric_id TEXT PRIMARY KEY, dataset_id TEXT NOT NULL, service_date DATE NOT NULL,
+            route_id TEXT NOT NULL, hour_start TIMESTAMPTZ NOT NULL,
+            matched_visit_count BIGINT NOT NULL, early_visit_count BIGINT NOT NULL,
+            on_time_visit_count BIGINT NOT NULL, late_visit_count BIGINT NOT NULL,
+            early_pct DOUBLE PRECISION NOT NULL, on_time_pct DOUBLE PRECISION NOT NULL,
+            late_pct DOUBLE PRECISION NOT NULL, mean_delay_seconds DOUBLE PRECISION NOT NULL,
+            median_delay_seconds DOUBLE PRECISION NOT NULL, p90_delay_seconds DOUBLE PRECISION NOT NULL,
+            max_delay_seconds BIGINT NOT NULL, early_tolerance_seconds INTEGER NOT NULL,
+            late_tolerance_seconds INTEGER NOT NULL, computed_at TIMESTAMPTZ NOT NULL)""",
+    },
+    "il14_observed_coverage": {
+        "columns": (
+            "coverage_id", "dataset_id", "service_date", "route_id",
+            "input_arrival_record_count", "missing_actual_arrival_count",
+            "missing_gtfs_identity_count", "candidate_arrival_record_count",
+            "candidate_visit_count", "matched_visit_count", "unmatched_schedule_count",
+            "conflicting_actual_arrival_count", "conflicting_schedule_count", "computed_at",
+        ),
+        "timestamps": ("computed_at",),
+        "ddl": """CREATE TABLE IF NOT EXISTS public.il14_observed_coverage (
+            coverage_id TEXT PRIMARY KEY, dataset_id TEXT NOT NULL, service_date DATE NOT NULL,
+            route_id TEXT NOT NULL, input_arrival_record_count BIGINT NOT NULL,
+            missing_actual_arrival_count BIGINT NOT NULL, missing_gtfs_identity_count BIGINT NOT NULL,
+            candidate_arrival_record_count BIGINT NOT NULL, candidate_visit_count BIGINT NOT NULL,
+            matched_visit_count BIGINT NOT NULL, unmatched_schedule_count BIGINT NOT NULL,
+            conflicting_actual_arrival_count BIGINT NOT NULL,
+            conflicting_schedule_count BIGINT NOT NULL, computed_at TIMESTAMPTZ NOT NULL)""",
+    },
     "il14_delay_predictions": {
         "columns": (
             "prediction_id", "model_version", "dataset_id", "stop_key", "route_id", "trip_id",
@@ -79,10 +118,17 @@ TABLE_SPECS = {
 SOURCE_PATHS = {
     "il14_latest_vehicle_positions": "silver/vehicle_positions_v1",
     "il14_route_hourly": "gold/route_hourly_v1",
+    "il14_observed_route_hourly": "gold/mbta_observed_route_hourly_v1",
+    "il14_observed_coverage": "gold/mbta_observed_coverage_v1",
     "il14_delay_predictions": "gold/delay_predictions_v1",
     "il14_stop_delays": "silver/stop_delays_v1",
 }
-OPTIONAL_SOURCES = {"il14_delay_predictions", "il14_stop_delays"}
+OPTIONAL_SOURCES = {
+    "il14_delay_predictions",
+    "il14_stop_delays",
+    "il14_observed_route_hourly",
+    "il14_observed_coverage",
+}
 
 
 def source_paths(root, exists):

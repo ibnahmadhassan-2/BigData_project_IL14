@@ -27,6 +27,25 @@ FRAME_TYPES = {
         "predicted_mean_delay_seconds": "double", "simulated_stop_count": "long",
         "simulated_mean_delay_seconds": "double", "computed_at": "timestamp",
     },
+    "il14_observed_route_hourly": {
+        "metric_id": "string", "dataset_id": "string", "service_date": "string",
+        "route_id": "string", "hour_start": "timestamp", "matched_visit_count": "long",
+        "early_visit_count": "long", "on_time_visit_count": "long", "late_visit_count": "long",
+        "early_pct": "double", "on_time_pct": "double", "late_pct": "double",
+        "mean_delay_seconds": "double", "median_delay_seconds": "double",
+        "p90_delay_seconds": "double", "max_delay_seconds": "long",
+        "early_tolerance_seconds": "integer", "late_tolerance_seconds": "integer",
+        "computed_at": "timestamp",
+    },
+    "il14_observed_coverage": {
+        "coverage_id": "string", "dataset_id": "string", "service_date": "string",
+        "route_id": "string", "input_arrival_record_count": "long",
+        "missing_actual_arrival_count": "long", "missing_gtfs_identity_count": "long",
+        "candidate_arrival_record_count": "long", "candidate_visit_count": "long",
+        "matched_visit_count": "long", "unmatched_schedule_count": "long",
+        "conflicting_actual_arrival_count": "long", "conflicting_schedule_count": "long",
+        "computed_at": "timestamp",
+    },
     "il14_delay_predictions": {
         "prediction_id": "string", "model_version": "string", "dataset_id": "string",
         "stop_key": "string", "route_id": "string", "trip_id": "string", "stop_id": "string",
@@ -48,6 +67,8 @@ FRAME_TYPES = {
 NULLABLE_COLUMNS = {
     "il14_latest_vehicle_positions": set(),
     "il14_route_hourly": {"predicted_mean_delay_seconds", "simulated_mean_delay_seconds"},
+    "il14_observed_route_hourly": set(),
+    "il14_observed_coverage": set(),
     "il14_delay_predictions": set(),
     "il14_stop_delays": set(),
     "il14_model_evaluation": set(),
@@ -109,6 +130,53 @@ def _stop_delay_schema():
     ])
 
 
+def _observed_route_hourly_schema():
+    from pyspark.sql import types as T
+
+    return T.StructType([
+        T.StructField("metric_id", T.StringType(), False),
+        T.StructField("dataset_id", T.StringType(), False),
+        T.StructField("service_date", T.StringType(), False),
+        T.StructField("route_id", T.StringType(), False),
+        T.StructField("hour_start", T.TimestampType(), False),
+        T.StructField("matched_visit_count", T.LongType(), False),
+        T.StructField("early_visit_count", T.LongType(), False),
+        T.StructField("on_time_visit_count", T.LongType(), False),
+        T.StructField("late_visit_count", T.LongType(), False),
+        T.StructField("early_pct", T.DoubleType(), False),
+        T.StructField("on_time_pct", T.DoubleType(), False),
+        T.StructField("late_pct", T.DoubleType(), False),
+        T.StructField("mean_delay_seconds", T.DoubleType(), False),
+        T.StructField("median_delay_seconds", T.DoubleType(), False),
+        T.StructField("p90_delay_seconds", T.DoubleType(), False),
+        T.StructField("max_delay_seconds", T.LongType(), False),
+        T.StructField("early_tolerance_seconds", T.IntegerType(), False),
+        T.StructField("late_tolerance_seconds", T.IntegerType(), False),
+        T.StructField("computed_at", T.TimestampType(), False),
+    ])
+
+
+def _observed_coverage_schema():
+    from pyspark.sql import types as T
+
+    return T.StructType([
+        T.StructField("coverage_id", T.StringType(), False),
+        T.StructField("dataset_id", T.StringType(), False),
+        T.StructField("service_date", T.StringType(), False),
+        T.StructField("route_id", T.StringType(), False),
+        T.StructField("input_arrival_record_count", T.LongType(), False),
+        T.StructField("missing_actual_arrival_count", T.LongType(), False),
+        T.StructField("missing_gtfs_identity_count", T.LongType(), False),
+        T.StructField("candidate_arrival_record_count", T.LongType(), False),
+        T.StructField("candidate_visit_count", T.LongType(), False),
+        T.StructField("matched_visit_count", T.LongType(), False),
+        T.StructField("unmatched_schedule_count", T.LongType(), False),
+        T.StructField("conflicting_actual_arrival_count", T.LongType(), False),
+        T.StructField("conflicting_schedule_count", T.LongType(), False),
+        T.StructField("computed_at", T.TimestampType(), False),
+    ])
+
+
 def _evaluation_schema():
     from pyspark.sql import types as T
 
@@ -124,6 +192,33 @@ def _evaluation_schema():
         T.StructField("actual_delay_seconds", T.DoubleType(), False),
         T.StructField("predicted_delay_seconds", T.DoubleType(), False),
     ])
+
+
+def _tag_observed_dataset(frame):
+    from pyspark.sql import functions as F
+
+    return (
+        frame.withColumn("dataset_id", F.lit("mbta-observed"))
+        .withColumn("service_date", F.col("service_date").cast("string"))
+    )
+
+
+def _filter_prediction_version(frame, model_version):
+    from pyspark.sql import functions as F
+
+    if "model_version" not in frame.columns:
+        raise ValueError("Prediction source is missing model_version")
+    return frame.where(F.col("model_version") == F.lit(model_version))
+
+
+def _tag_observed_evaluation_kind(test_rows, dataset_id):
+    from pyspark.sql import functions as F
+
+    if "kind" in test_rows.columns:
+        return test_rows
+    if dataset_id != "mbta-observed":
+        raise ValueError(f"Model {dataset_id} holdout is missing evaluation kind")
+    return test_rows.withColumn("kind", F.lit("observed"))
 
 
 def _validate_frame(frame, relation):
@@ -154,8 +249,12 @@ def _validate_frame(frame, relation):
         F.length(F.col(name)) == 0
         for name, kind in expected_types.items() if kind == "string"
     )
-    for name in ("latitude", "longitude", "actual_delay_seconds", "predicted_delay_seconds",
-                 "predicted_mean_delay_seconds", "simulated_mean_delay_seconds"):
+    for name in (
+        "latitude", "longitude", "actual_delay_seconds", "predicted_delay_seconds",
+        "predicted_mean_delay_seconds", "simulated_mean_delay_seconds", "early_pct",
+        "on_time_pct", "late_pct", "mean_delay_seconds", "median_delay_seconds",
+        "p90_delay_seconds", "max_delay_seconds",
+    ):
         if name in rows.columns:
             value = F.col(name)
             invalid_terms.extend([
@@ -177,11 +276,49 @@ def _validate_frame(frame, relation):
             ((F.col("predicted_stop_count") == 0) != F.col("predicted_mean_delay_seconds").isNull()),
             ((F.col("simulated_stop_count") == 0) != F.col("simulated_mean_delay_seconds").isNull()),
         ])
+    elif relation == "il14_observed_route_hourly":
+        invalid_terms.extend([
+            ~F.col("metric_id").rlike(r"^[0-9a-f]{64}$"),
+            F.col("dataset_id") != "mbta-observed",
+            F.to_date("service_date", "yyyy-MM-dd").isNull(),
+            F.col("matched_visit_count") < 0,
+            F.col("early_visit_count") < 0,
+            F.col("on_time_visit_count") < 0,
+            F.col("late_visit_count") < 0,
+            (
+                F.col("early_visit_count")
+                + F.col("on_time_visit_count")
+                + F.col("late_visit_count")
+            ) != F.col("matched_visit_count"),
+            ~F.col("early_pct").between(0.0, 100.0),
+            ~F.col("on_time_pct").between(0.0, 100.0),
+            ~F.col("late_pct").between(0.0, 100.0),
+            F.col("early_tolerance_seconds") < 0,
+            F.col("late_tolerance_seconds") < 0,
+        ])
+    elif relation == "il14_observed_coverage":
+        invalid_terms.extend([
+            ~F.col("coverage_id").rlike(r"^[0-9a-f]{64}$"),
+            F.col("dataset_id") != "mbta-observed",
+            F.to_date("service_date", "yyyy-MM-dd").isNull(),
+            F.col("input_arrival_record_count") < 0,
+            F.col("missing_actual_arrival_count") < 0,
+            F.col("missing_gtfs_identity_count") < 0,
+            F.col("candidate_arrival_record_count") < 0,
+            F.col("candidate_visit_count") < 0,
+            F.col("matched_visit_count") < 0,
+            F.col("unmatched_schedule_count") < 0,
+            F.col("conflicting_actual_arrival_count") < 0,
+            F.col("conflicting_schedule_count") < 0,
+            F.col("matched_visit_count") > F.col("candidate_visit_count"),
+        ])
     elif relation == "il14_delay_predictions":
         invalid_terms.extend([
             ~F.col("prediction_id").rlike(r"^[0-9a-f]{64}$"),
             ~F.col("stop_key").rlike(r"^[0-9a-f]{64}$"),
-            ~F.col("dataset_id").rlike(r"^(?:sim:[a-z0-9]+(?:-[a-z0-9]+)*|mbta-history:\d{8}-\d{8})$"),
+            ~F.col("dataset_id").rlike(
+                r"^(?:sim:[a-z0-9]+(?:-[a-z0-9]+)*|mbta-history:\d{8}-\d{8}|mbta-observed)$"
+            ),
             F.col("stop_sequence") < 0,
             F.to_date("service_date", "yyyy-MM-dd").isNull(),
         ])
@@ -198,12 +335,18 @@ def _validate_frame(frame, relation):
             F.to_date("service_date", "yyyy-MM-dd").isNull(),
         ])
     else:
+        observed_dataset = (
+            F.col("dataset_id").startswith("mbta-history:")
+            | (F.col("dataset_id") == "mbta-observed")
+        )
         invalid_terms.extend([
             ~F.col("prediction_id").rlike(r"^[0-9a-f]{64}$"),
             ~F.col("stop_key").rlike(r"^[0-9a-f]{64}$"),
-            ~F.col("dataset_id").rlike(r"^(?:sim:[a-z0-9]+(?:-[a-z0-9]+)*|mbta-history:\d{8}-\d{8})$"),
+            ~F.col("dataset_id").rlike(
+                r"^(?:sim:[a-z0-9]+(?:-[a-z0-9]+)*|mbta-history:\d{8}-\d{8}|mbta-observed)$"
+            ),
             ~F.col("kind").isin("observed", "simulated"),
-            (F.col("kind") == "observed") != F.col("dataset_id").startswith("mbta-history:"),
+            (F.col("kind") == "observed") != observed_dataset,
             F.to_date("service_date", "yyyy-MM-dd").isNull(),
         ])
     invalid = rows.where(reduce(or_, invalid_terms))
@@ -242,6 +385,7 @@ def _model_evaluation_rows(spark, root, predictions):
         if not exists(spark, test_uri):
             raise ValueError(f"Completed model {version} is missing its exact holdout rows")
         test_rows = spark.read.parquet(test_uri)
+        test_rows = _tag_observed_evaluation_kind(test_rows, version_row.dataset_id)
         required = {
             "dataset_id", "kind", "stop_key", "route_id", "service_date",
             "scheduled_arrival_at", "delay_seconds",
@@ -290,22 +434,27 @@ def _join_model_evaluation_rows(test_rows, predictions, model_version, expected_
     )
 
 
-def source_frames(spark, root):
+def source_frames(spark, root, model_version):
     from pyspark.sql import functions as F
     from pyspark.sql.window import Window
 
     paths = source_paths(root, lambda uri: exists(spark, uri))
+    empty_schemas = {
+        "il14_delay_predictions": _prediction_schema(),
+        "il14_stop_delays": _stop_delay_schema(),
+        "il14_observed_route_hourly": _observed_route_hourly_schema(),
+        "il14_observed_coverage": _observed_coverage_schema(),
+    }
     frames = {}
     for relation, path in paths.items():
         if path is None:
-            schema = (
-                _prediction_schema()
-                if relation == "il14_delay_predictions"
-                else _stop_delay_schema()
-            )
-            frames[relation] = spark.createDataFrame([], schema)
+            frames[relation] = spark.createDataFrame([], empty_schemas[relation])
             continue
         source = read_hudi_snapshot(spark, path)
+        if relation in {"il14_observed_route_hourly", "il14_observed_coverage"}:
+            source = _tag_observed_dataset(source)
+        if relation == "il14_delay_predictions":
+            source = _filter_prediction_version(source, model_version)
         frames[relation] = _validate_frame(source, relation)
 
     frames["il14_model_evaluation"] = _model_evaluation_rows(
@@ -330,8 +479,8 @@ def _required_env(name):
     return value
 
 
-def refresh(spark, root, jdbc_url, db_user, db_password):
-    frames = source_frames(spark, root)
+def refresh(spark, root, jdbc_url, db_user, db_password, model_version):
+    frames = source_frames(spark, root, model_version)
     stage_tables = {}
     for relation, frame in frames.items():
         if frame.limit(1).count() == 0:
@@ -365,13 +514,14 @@ def main():
     parser.add_argument("--local-root", type=Path, help="Use an isolated local Hudi directory")
     args = parser.parse_args()
     root = storage_root(args.local_root)
+    model_version = _required_env("IL14_MODEL_VERSION")
     jdbc_url = _required_env("IL14_GRAFANA_DB_URL")
     db_user = _required_env("IL14_GRAFANA_DB_USER")
     db_password = _required_env("IL14_GRAFANA_DB_PASSWORD")
     spark = session("IL14 Grafana serving refresh", root)
     spark.sparkContext.setLogLevel("WARN")
     try:
-        refresh(spark, root, jdbc_url, db_user, db_password)
+        refresh(spark, root, jdbc_url, db_user, db_password, model_version)
         print("Committed Grafana serving refresh")
     finally:
         spark.stop()
