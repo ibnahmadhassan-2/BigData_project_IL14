@@ -95,3 +95,7 @@ The provisioned datasource disables PostgreSQL TLS for the isolated Compose netw
 Run the serving refresh once to create all five relations before applying the table-level `SELECT` grants.
 
 The provisioned dashboard includes route, dataset and service-date selectors plus the time range; a vehicle map; hourly delay averages and stop counts; punctuality within five minutes; model holdout predictions and actual-versus-predicted evaluation; and source freshness/status indicators. Series distinguish **MBTA realtime predicted delay**, **simulated delay**, **Observed MBTA actual delay (LAMP holdout)**, **Model prediction on historical MBTA**, and **Model prediction on simulation**. The freshness table reports `OK`, `ALERT`, or `NO DATA`; these are visible dashboard status indicators, not externally routed notifications. The historical observed series comes from retained model holdout artifacts and is not mislabeled as live MBTA realtime data.
+
+## Read-only grants for all serving tables (run as il14_admin, after creating the role)
+    GRANT SELECT ON ALL TABLES IN SCHEMA public TO il14_grafana_readonly;
+    ALTER DEFAULT PRIVILEGES FOR ROLE il14_admin IN SCHEMA public GRANT SELECT ON TABLES TO il14_grafana_readonly;
