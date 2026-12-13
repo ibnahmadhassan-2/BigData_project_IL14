@@ -44,6 +44,7 @@ def kafka_records(spark, bootstrap, topic, *, starting_offsets="earliest"):
             F.col("partition").alias("kafka_partition"),
             F.col("offset").alias("kafka_offset"),
             F.col("timestamp").alias("kafka_timestamp"),
+            F.col("timestampType").alias("kafka_timestamp_type"),
         )
     )
 
@@ -95,7 +96,14 @@ def start_stream(spark, *, source, trigger, root, monitoring=None):
             else:
                 silver, rejected = process_stops(batch, gtfs) if gtfs else process_positions(batch)
                 prepared = perf_counter()
-                committed = upsert_hudi(silver, root, table, key="event_id", ordering="kafka_offset")
+                try:
+                    committed = upsert_hudi(silver, root, table, key="event_id", ordering="kafka_offset")
+                except Exception:
+                    if monitoring is not None:
+                        monitoring.record_event("il14_positions", "hudi_write_failed")
+                    raise
+                if committed and monitoring is not None:
+                    monitoring.record_event("il14_positions", "hudi_commit")
                 hudi_written = perf_counter()
                 rejected_count = write_quarantine(spark, rejected, root)
                 if source == "positions":
@@ -129,7 +137,7 @@ def start_stream(spark, *, source, trigger, root, monitoring=None):
         )
 
 
-def start_positions_serving_stream(spark, *, trigger, root):
+def start_positions_serving_stream(spark, *, trigger, root, monitoring=None):
     db_config = parse_db_credentials()
     bootstrap = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
     variable, default, _ = SOURCES["positions"]
@@ -139,8 +147,8 @@ def start_positions_serving_stream(spark, *, trigger, root):
     def publish_batch(batch, epoch):
         started = perf_counter()
         with scheduler_pool(spark, POSITIONS_SERVING_POOL):
-            silver, _ = process_positions(batch)
-            published = publish_latest_positions(silver, db_config)
+            silver, _ = process_positions(batch, include_kafka_timestamp_type=monitoring is not None)
+            published = publish_latest_positions(silver, db_config, monitor=monitoring)
 
         print(f"Published {published} vehicle positions to PostgreSQL for batch {epoch}", flush=True)
         print(
@@ -186,7 +194,8 @@ def main():
         queries.append(start_stream(spark, source=args.source, trigger=args.trigger, root=root,
                                     monitoring=monitoring))
         if args.publish_positions:
-            queries.append(start_positions_serving_stream(spark, trigger=args.trigger, root=root))
+            queries.append(start_positions_serving_stream(spark, trigger=args.trigger, root=root,
+                                                          monitoring=monitoring))
         if len(queries) > 1 and args.trigger == "continuous":
             spark.streams.awaitAnyTermination()
         else:

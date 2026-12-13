@@ -65,7 +65,7 @@ def payload_validator(schema_json):
     return Draft202012Validator(json.loads(schema_json), format_checker=FormatChecker())
 
 
-def decode_records(records, schema, *, key_fields, verify_stop_identity=False):
+def decode_records(records, schema, *, key_fields, verify_stop_identity=False, metadata=METADATA):
     """Validate original bytes, preserving their metadata for either output."""
     schema_json = json.dumps(schema)
     output_fields = schema_fields(schema)
@@ -117,7 +117,7 @@ def decode_records(records, schema, *, key_fields, verify_stop_identity=False):
         return payload, None
 
     decoded = records.withColumn("_decoded", decode("key", "value"))
-    return decoded.select(*METADATA, "key", "value", "_decoded.error_code", "_decoded.payload.*")
+    return decoded.select(*metadata, "key", "value", "_decoded.error_code", "_decoded.payload.*")
 
 
 def cast_timestamps(rows, schema):
@@ -143,11 +143,14 @@ def latest_offsets(rows):
     return rows.withColumn("_rank", F.row_number().over(order)).where("_rank = 1").drop("_rank")
 
 
-def process_positions(records):
+def process_positions(records, *, include_kafka_timestamp_type=False):
     schema = read_schema(CONTRACTS / "vehicle_position.schema.json")
-    decoded = decode_records(records, schema, key_fields=("vehicle_id",))
+    metadata = METADATA
+    if include_kafka_timestamp_type and "kafka_timestamp_type" in records.columns:
+        metadata = (*metadata, "kafka_timestamp_type")
+    decoded = decode_records(records, schema, key_fields=("vehicle_id",), metadata=metadata)
     valid = cast_timestamps(decoded.where("error_code IS NULL"), schema)
-    silver = latest_offsets(valid.select(*schema["properties"], *METADATA))
+    silver = latest_offsets(valid.select(*schema["properties"], *metadata))
     return silver, quarantine_rows(decoded.where("error_code IS NOT NULL"))
 
 

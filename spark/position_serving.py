@@ -12,6 +12,7 @@ POSITION_COLUMNS = (
     "kafka_topic", "kafka_partition", "kafka_offset", "kafka_timestamp",
 )
 TIMESTAMP_COLUMNS = {"vehicle_timestamp", "ingested_at", "kafka_timestamp"}
+ROUTE_ID_INDEX = POSITION_COLUMNS.index("route_id")
 
 
 def parse_db_credentials():
@@ -27,7 +28,7 @@ def parse_db_credentials():
     }
 
 
-def latest_position_rows(positions):
+def latest_position_rows(positions, *, include_kafka_timestamp_type=False):
     """Return one row per vehicle with unambiguous UTC DB timestamp values."""
     latest_first = Window.partitionBy("vehicle_id").orderBy(
         F.desc("vehicle_timestamp"), F.desc("event_id")
@@ -36,6 +37,11 @@ def latest_position_rows(positions):
         F.unix_micros(name).alias(name) if name in TIMESTAMP_COLUMNS else F.col(name)
         for name in POSITION_COLUMNS
     ]
+    names = POSITION_COLUMNS
+    if include_kafka_timestamp_type:
+        names = (*names, "kafka_timestamp_type")
+        timestamp_type = F.col("kafka_timestamp_type") if "kafka_timestamp_type" in positions.columns else F.lit(None)
+        columns.append(timestamp_type.alias("kafka_timestamp_type"))
     rows = (
         positions.withColumn("_rank", F.row_number().over(latest_first))
         .where(F.col("_rank") == 1)
@@ -45,19 +51,23 @@ def latest_position_rows(positions):
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
     return [
         tuple(epoch + timedelta(microseconds=row[name]) if name in TIMESTAMP_COLUMNS else row[name]
-              for name in POSITION_COLUMNS)
+              for name in names)
         for row in rows
     ]
 
 
-def publish_latest_positions(positions, db_config):
+def publish_latest_positions(positions, db_config, *, monitor=None):
     """Commit a batch of positions without rolling back newer vehicles on a retry."""
     import psycopg2
     from psycopg2.extras import execute_values
 
-    rows = latest_position_rows(positions)
+    rows = latest_position_rows(positions, include_kafka_timestamp_type=monitor is not None)
     if not rows:
         return 0
+    timestamp_types = {}
+    if monitor is not None:
+        timestamp_types = {row[0]: row[-1] for row in rows}
+        rows = [row[:-1] for row in rows]
 
     columns = ", ".join(POSITION_COLUMNS)
     updated = ", ".join(f"{name} = EXCLUDED.{name}" for name in POSITION_COLUMNS if name != "vehicle_id")
@@ -67,11 +77,24 @@ def publish_latest_positions(positions, db_config):
         WHERE (EXCLUDED.vehicle_timestamp, EXCLUDED.event_id)
             > (current_position.vehicle_timestamp, current_position.event_id)
     """
-    conn = psycopg2.connect(**db_config, connect_timeout=5, options="-c statement_timeout=5000")
+    reached_sink = datetime.now(timezone.utc)
     try:
-        with conn:
-            with conn.cursor() as cursor:
-                execute_values(cursor, query, rows, page_size=500)
-    finally:
-        conn.close()
+        conn = psycopg2.connect(**db_config, connect_timeout=5, options="-c statement_timeout=5000")
+        try:
+            with conn, conn.cursor() as cursor:
+                if monitor is None:
+                    execute_values(cursor, query, rows, page_size=500)
+                else:
+                    accepted = execute_values(
+                        cursor, query + " RETURNING vehicle_id, route_id, kafka_timestamp", rows, page_size=500, fetch=True,
+                    )
+            available = datetime.now(timezone.utc)
+        finally:
+            conn.close()
+    except psycopg2.Error:
+        if monitor is not None:
+            monitor.postgres_failed(sorted({row[ROUTE_ID_INDEX] for row in rows}))
+        raise
+    if monitor is not None and accepted:
+        monitor.postgres_published(accepted, timestamp_types, reached_sink, available)
     return len(rows)
