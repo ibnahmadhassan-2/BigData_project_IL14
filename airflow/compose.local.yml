@@ -1,0 +1,129 @@
+name: il14-lab
+services:
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: il14
+      POSTGRES_PASSWORD: ${LAB_DB:?}
+      LAB_READ: ${LAB_READ:?}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./local/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U postgres -d airflow"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+  store:
+    image: cgr.dev/chainguard/minio@sha256:7618b82bba99aadd77fcf59eb6cfd89b4b8b8e01ac796c474d57a1c1abf17e79
+    command: ["server","/data","--console-address",":9001"]
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: il14local
+      MINIO_ROOT_PASSWORD: ${LAB_STORAGE:?}
+    volumes: [storage:/data]
+    ports: ["127.0.0.1:19001:9001","127.0.0.1:19000:9000"]
+  grafana:
+    image: grafana/grafana:11.2.2
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      LAB_READ: ${LAB_READ:?}
+      GF_SECURITY_ADMIN_PASSWORD: ${LAB_ADMIN:?}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports: ["127.0.0.1:13000:3000"]
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./local/datasource.yml:/etc/grafana/provisioning/datasources/local.yml:ro
+      - ../grafana/provisioning/dashboards/provider.yml:/etc/grafana/provisioning/dashboards/local.yml:ro
+      - ./.validation/il14.json:/var/lib/grafana/dashboards/il14.json:ro
+    healthcheck:
+      test: ["CMD-SHELL","wget -qO- http://127.0.0.1:3000/api/health >/dev/null"]
+      interval: 20s
+      timeout: 5s
+      retries: 8
+  spark:
+    image: il14-spark:3.5.9
+    build: {context: .., dockerfile: airflow/Dockerfile.spark}
+    command: ["python","/app/local/worker.py"]
+    init: true
+    restart: unless-stopped
+    mem_limit: 2g
+    cpus: 2
+    environment:
+      IL14_ENVIRONMENT: lab
+      IL14_S3_ENDPOINT: http://store:9000
+      IL14_BUCKET: il14-test
+      AWS_ACCESS_KEY_ID: il14local
+      AWS_SECRET_ACCESS_KEY: ${LAB_STORAGE:?}
+      IL14_GRAFANA_DB_URL: postgresql://db:5432/il14
+      IL14_GRAFANA_DB_USER: postgres
+      IL14_GRAFANA_DB_PASSWORD: ${LAB_DB:?}
+      IL14_ALLOW_OBSERVED_REFRESH: "true"
+      IL14_MODEL_VERSION: ${LAB_MODEL:?}
+      IL14_STREAM_MODE: available-now
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      IL14_GTFS_URI: file:///app/contracts/team/fixtures/gtfs
+      PYTHONPATH: /app:/app/local
+    volumes:
+      - socket:/run/il14
+      - ./local:/app/local:ro
+      - ./airflow_jobs.py:/app/airflow_jobs.py:ro
+      - ./il14_reporting.py:/app/il14_reporting.py:ro
+    healthcheck:
+      test: ["CMD-SHELL","test -S /run/il14/spark.sock"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  orchestrator:
+    image: il14-airflow:3.1.0
+    build: {context: ., dockerfile: Dockerfile.airflow}
+    entrypoint: ["/usr/bin/dumb-init","--","bash","/opt/local/boot.sh"]
+    restart: unless-stopped
+    depends_on:
+      db: {condition: service_healthy}
+      store: {condition: service_started}
+      spark: {condition: service_healthy}
+    ports: ["127.0.0.1:18080:8080"]
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__PARALLELISM: 2
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://localhost:8080/execution/
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/passwords.json
+      AIRFLOW__API_AUTH__JWT_SECRET: ${LAB_JWT:?}
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://postgres:${LAB_DB:?}@db:5432/airflow
+      AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL: 15
+      AIRFLOW__DAG_PROCESSOR__PARSING_PROCESSES: 1
+      LAB_UI: ${LAB_UI:?}
+      PYTHONPATH: /opt/il14:/opt/local:/opt/airflow/dags
+      IL14_ENVIRONMENT: lab
+      IL14_LAB_UNIFIED: ${LAB_UNIFIED:-false}
+      MINIO_ENDPOINT: http://store:9000
+      MINIO_BUCKET: il14-test
+      MINIO_ACCESS_KEY: il14local
+      MINIO_SECRET_KEY: ${LAB_STORAGE:?}
+    volumes:
+      - socket:/run/il14
+      - ./local:/opt/local:ro
+      - ../scripts:/opt/il14/scripts:ro
+      - ./dags:/opt/airflow/dags/business:ro
+      - ./.validation/dags:/opt/airflow/dags/rehearsal:ro
+      - logs:/opt/airflow/logs
+    healthcheck:
+      test: ["CMD-SHELL","curl -fsS http://localhost:8080/api/v2/version && airflow jobs check --job-type SchedulerJob --local"]
+      interval: 40s
+      timeout: 20s
+      retries: 6
+volumes:
+  socket:
+  storage:
+  db:
+  grafana:
+  logs:

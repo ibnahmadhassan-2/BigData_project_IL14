@@ -1,0 +1,13 @@
+# Append after compose.local.yml and compose.broker.yml with -p il14-proof.
+services:
+  store:
+    ports: !override ["127.0.0.1:29001:9001","127.0.0.1:29000:9000"]
+  grafana:
+    ports: !override ["127.0.0.1:23000:3000"]
+  spark:
+    image: il14-proof-spark:3.5.9
+  orchestrator:
+    image: il14-proof-airflow:3.1.0
+    ports: !override ["127.0.0.1:28080:8080"]
+    environment:
+      IL14_LAB_UNIFIED: "true"

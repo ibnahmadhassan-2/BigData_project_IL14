@@ -1,0 +1,55 @@
+FROM python:3.11-slim-bookworm
+
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    SPARK_LOCAL_IP=127.0.0.1 \
+    PYSPARK_SUBMIT_ARGS="--driver-memory 1g --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=8 pyspark-shell"
+
+# Java et dependances Python
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    openjdk-17-jre-headless \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir \
+    "pyspark==3.5.9" \
+    "jsonschema[format]>=4.23,<5" \
+    "psycopg2-binary>=2.9,<3" \
+    "numpy>=1.26,<2" \
+    "pandas>=2.0,<3" \
+    "pyarrow>=14,<20"
+
+# Connecteurs Kafka, Hudi et MinIO/S3A
+RUN set -eu; \
+    spark_jars=$(python -c 'from pathlib import Path; import pyspark; print(Path(pyspark.__file__).parent / "jars")'); \
+    for artifact in \
+      org/apache/spark/spark-sql-kafka-0-10_2.12/3.5.9/spark-sql-kafka-0-10_2.12-3.5.9.jar \
+      org/apache/spark/spark-token-provider-kafka-0-10_2.12/3.5.9/spark-token-provider-kafka-0-10_2.12-3.5.9.jar \
+      org/apache/kafka/kafka-clients/3.4.1/kafka-clients-3.4.1.jar \
+      org/apache/commons/commons-pool2/2.11.1/commons-pool2-2.11.1.jar \
+      org/apache/hudi/hudi-spark3.5-bundle_2.12/1.1.1/hudi-spark3.5-bundle_2.12-1.1.1.jar \
+      org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar \
+      com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar; \
+    do curl -fsSL --retry 3 \
+       "https://repo.maven.apache.org/maven2/$artifact" \
+       -o "$spark_jars/${artifact##*/}"; done
+
+# JDBC used by the team reporting refresh, separate from psycopg2.
+RUN set -eu; \
+    jars=$(python -c 'from pathlib import Path; import pyspark; print(Path(pyspark.__file__).parent / "jars")'); \
+    curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/postgresql/postgresql/42.7.10/postgresql-42.7.10.jar \
+    -o "$jars/postgresql-42.7.10.jar"
+
+# Scripts metier existants
+COPY contracts contracts
+COPY spark spark
+COPY ml ml
+
+# Scripts Grafana existants
+COPY grafana/refresh_serving.py grafana/serving.py grafana/
+
+COPY scripts/common/historical_targets.py scripts/common/historical_targets.py
+
+CMD ["python", "--version"]

@@ -1,0 +1,32 @@
+# Optional isolated network. No topics are created by this service.
+services:
+  broker-init:
+    image: alpine:latest
+    command: ["chown","1000:1000","/broker"]
+    volumes: [broker:/broker]
+    restart: "no"
+  kafka:
+    depends_on:
+      broker-init: {condition: service_completed_successfully}
+    image: apache/kafka:3.9.1
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /tmp/kafka-logs
+    volumes: [broker:/tmp/kafka-logs]
+    healthcheck:
+      test: ["CMD","/opt/kafka/bin/kafka-topics.sh","--bootstrap-server","kafka:29092","--list"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+volumes:
+  broker:

@@ -1,0 +1,15 @@
+apiVersion: 1
+datasources:
+  - name: IL14 local
+    uid: il14-postgres
+    type: postgres
+    url: db:5432
+    user: il14_reader
+    isDefault: true
+    editable: false
+    jsonData:
+      database: il14
+      sslmode: disable
+      postgresVersion: 1500
+    secureJsonData:
+      password: $LAB_READ

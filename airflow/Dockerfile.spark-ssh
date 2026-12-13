@@ -1,0 +1,28 @@
+FROM il14-spark:3.5.9
+
+# Installation du serveur SSH
+RUN apt-get update && apt-get install -y \
+    --no-install-recommends openssh-server \
+    && rm -f /etc/ssh/ssh_host_*key* \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /run/sshd \
+    && useradd -m -s /bin/bash spark \
+    && passwd -d spark
+
+# Configuration du repertoire SSH
+RUN mkdir -p /home/spark/.ssh \
+    && chmod 700 /home/spark/.ssh \
+    && chown -R spark:spark /home/spark/.ssh
+
+# Configuration securisee du serveur SSH
+RUN printf '\nPermitRootLogin no\nPasswordAuthentication no\nPermitEmptyPasswords no\nPubkeyAuthentication yes\nAllowUsers spark\nDisableForwarding yes\nPermitUserEnvironment IL14_ENVIRONMENT,IL14_S3_ENDPOINT,IL14_BUCKET,AWS_ACCESS_KEY_ID,AWS_SECRET_ACCESS_KEY,PYSPARK_SUBMIT_ARGS,IL14_GRAFANA_DB_URL,IL14_GRAFANA_DB_USER,IL14_GRAFANA_DB_PASSWORD,IL14_ALLOW_OBSERVED_REFRESH,KAFKA_BOOTSTRAP_SERVERS,IL14_GTFS_URI,IL14_MODEL_VERSION,IL14_STREAM_MODE\n' >> /etc/ssh/sshd_config
+
+# Installation du script de demarrage
+COPY airflow/spark-entrypoint.sh /usr/local/bin/spark-entrypoint.sh
+
+RUN chmod 755 /usr/local/bin/spark-entrypoint.sh
+
+EXPOSE 22
+
+ENTRYPOINT ["/usr/local/bin/spark-entrypoint.sh"]
+COPY airflow/airflow_jobs.py airflow/il14_reporting.py /app/
