@@ -1,0 +1,56 @@
+name: il14-spark-workers
+x-spark: &spark
+  image: ${IL14_SPARK_CLUSTER_IMAGE:-ghcr.io/ibnahmadhassan-2/bigdata_project_il14-spark:f4a4aa3a4c7f71e765b11efe8a4658822faf9783}
+  network_mode: host
+  init: true
+  restart: unless-stopped
+  stop_grace_period: 45s
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  master:
+    <<: *spark
+    environment:
+      SPARK_LOCAL_IP: ${IL14_SPARK_NODE_IP:?Set this Linux host's Tailscale IPv4}
+      SPARK_PUBLIC_DNS: ${IL14_SPARK_NODE_IP}
+      SPARK_DAEMON_MEMORY: 512m
+      SPARK_MASTER_OPTS: -Dspark.master.rest.enabled=false -Dspark.worker.timeout=30
+    command:
+      - spark-class
+      - org.apache.spark.deploy.master.Master
+      - --host
+      - ${IL14_SPARK_NODE_IP}
+      - --port
+      - "17077"
+      - --webui-port
+      - "18080"
+
+  worker:
+    <<: *spark
+    environment:
+      SPARK_LOCAL_IP: ${IL14_SPARK_NODE_IP:?Set this Linux host's Tailscale IPv4}
+      SPARK_PUBLIC_DNS: ${IL14_SPARK_NODE_IP}
+      SPARK_DAEMON_MEMORY: 512m
+      SPARK_WORKER_OPTS: -Dspark.worker.timeout=30
+      SPARK_LOCAL_DIRS: /tmp/il14-worker-scratch
+      PYTHONPATH: /app
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+    command:
+      - spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - --host
+      - ${IL14_SPARK_NODE_IP}
+      - --port
+      - "17078"
+      - --webui-port
+      - "18081"
+      - --cores
+      - "1"
+      - --memory
+      - 1g
+      - spark://${IL14_SPARK_MASTER_IP:?Set the VPS Tailscale IPv4}:17077

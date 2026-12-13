@@ -32,7 +32,8 @@ def storage_root(local_root):
     return f"s3a://{os.environ.get('IL14_BUCKET', 'il14')}"
 
 
-def session(name, root, *, master="local[1]", scheduler_mode="FIFO"):
+def session(name, root, *, master="local[1]", scheduler_mode="FIFO", driver_host="127.0.0.1",
+            driver_bind_address="127.0.0.1"):
     python_exe = sys.executable.replace("\\", "/")
     hadoop_dir = hadoop_default.replace("\\", "/")
     builder = (
@@ -40,14 +41,26 @@ def session(name, root, *, master="local[1]", scheduler_mode="FIFO"):
         .master(master)
         .config("spark.scheduler.mode", scheduler_mode)
         .config("spark.sql.session.timeZone", "UTC")
-        .config("spark.driver.host", "127.0.0.1")
-        .config("spark.driver.bindAddress", "127.0.0.1")
+        .config("spark.driver.host", driver_host)
+        .config("spark.driver.bindAddress", driver_bind_address)
         .config("spark.pyspark.python", python_exe)
         .config("spark.pyspark.driver.python", python_exe)
         .config("spark.driver.extraJavaOptions", f"-Dhadoop.home.dir={hadoop_dir}")
         .config("spark.hadoop.io.native.lib.available", "false")
         .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
     )
+    if master.startswith("spark://"):
+        builder = (
+            builder.config("spark.driver.port", "17079")
+            .config("spark.driver.blockManager.port", "17080")
+            .config("spark.blockManager.port", "17081")
+            .config("spark.ui.enabled", "true")
+            .config("spark.ui.port", "18082")
+            .config("spark.port.maxRetries", "0")
+            .config("spark.cores.max", "2")
+            .config("spark.executor.cores", "1")
+            .config("spark.executor.memory", "1g")
+        )
     if root.startswith("s3a://"):
         endpoint = urlsplit(required_env("IL14_S3_ENDPOINT"))
         if endpoint.scheme not in ("http", "https") or not endpoint.netloc:

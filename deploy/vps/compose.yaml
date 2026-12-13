@@ -62,6 +62,14 @@ services:
       IL14_GRAFANA_DB_URL: postgresql://postgres:5432/il14
       IL14_GRAFANA_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set the IL-14 database password}
       IL14_PIPELINE_METRICS: ${IL14_PIPELINE_METRICS:-true}
+      IL14_SPARK_MASTER: ${IL14_SPARK_MASTER:-}
+      IL14_SPARK_DRIVER_HOST: ${IL14_SPARK_DRIVER_HOST:-}
+      IL14_SPARK_DRIVER_BIND_ADDRESS: ${IL14_SPARK_DRIVER_BIND_ADDRESS:-0.0.0.0}
+      SPARK_LOCAL_IP: ${IL14_SPARK_DRIVER_BIND_ADDRESS:-127.0.0.1}
+    ports:
+      - "${IL14_SPARK_DRIVER_HOST:-127.0.0.1}:17079:17079"
+      - "${IL14_SPARK_DRIVER_HOST:-127.0.0.1}:17080:17080"
+      - "${IL14_SPARK_DRIVER_HOST:-127.0.0.1}:18082:18082"
     command: ["python", "-m", "spark.stream", "--source", "positions", "--trigger", "continuous", "--publish-positions"]
     depends_on:
       postgres:

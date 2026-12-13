@@ -88,6 +88,8 @@ def start_stream(spark, *, source, trigger, root, monitoring=None):
 
     def write_history(batch, epoch):
         started = perf_counter()
+        if source == "positions" and spark.sparkContext.master.startswith("spark://"):
+            batch = batch.repartition(4, "kafka_offset")
         batch = batch.persist()
         try:
             if source == "mbta":
@@ -176,8 +178,19 @@ def main():
         parser.error("--publish-positions requires --source positions")
     root = storage_root(args.local_root)
     spark_options = {"master": "local[2]", "scheduler_mode": "FAIR"} if args.publish_positions else {}
+    standalone = os.environ.get("IL14_SPARK_MASTER", "").strip()
+    if standalone:
+        if not standalone.startswith("spark://") or not args.publish_positions:
+            parser.error("IL14_SPARK_MASTER requires a spark:// Master URL and --publish-positions")
+        spark_options.update(
+            master=standalone,
+            driver_host=required_env("IL14_SPARK_DRIVER_HOST"),
+            driver_bind_address=os.environ.get("IL14_SPARK_DRIVER_BIND_ADDRESS", "0.0.0.0"),
+        )
     spark = session(f"IL14 Silver {args.source}", root, **spark_options)
     spark.sparkContext.setLogLevel("WARN")
+    if standalone:
+        print(f"Position streams using {standalone}, Spark application {spark.sparkContext.applicationId}", flush=True)
     queries = []
     monitoring = None
 
