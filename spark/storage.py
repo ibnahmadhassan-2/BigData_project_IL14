@@ -106,6 +106,10 @@ def write_hudi(rows, root, table, *, key, ordering, operation):
             "hoodie.table.ordering.fields": ordering,
             "hoodie.write.record.merge.mode": "EVENT_TIME_ORDERING",
         }
+        if rows.sparkSession.sparkContext.master.startswith("spark://"):
+            # Remote executors can write markers to MinIO. The embedded
+            # timeline server otherwise uses a port outside the driver's mappings.
+            options.update({"hoodie.embed.timeline.server": "false", "hoodie.write.markers.type": "DIRECT"})
         (rows.write.format("hudi").options(**options).mode("append").save(f"{root}/{table}"))
         return True
     finally:
