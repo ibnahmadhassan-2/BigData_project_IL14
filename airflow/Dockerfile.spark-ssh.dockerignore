@@ -1,0 +1,6 @@
+**
+!airflow/
+!airflow/spark-entrypoint.sh
+
+!airflow/airflow_jobs.py
+!airflow/il14_reporting.py

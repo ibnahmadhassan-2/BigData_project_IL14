@@ -1,0 +1,24 @@
+**
+!scripts/
+!scripts/common/
+!scripts/common/historical_targets.py
+!contracts/
+!contracts/**
+!spark/
+!spark/**
+!ml/
+!ml/**
+!grafana/
+!grafana/refresh_serving.py
+!grafana/serving.py
+
+# Exclure les fichiers inutiles et sensibles
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.env
+**/.env.*
+**/*.log
+**/*.pem
+**/*.key
+**/.git/

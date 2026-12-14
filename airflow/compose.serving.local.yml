@@ -1,0 +1,21 @@
+# Use only when the original il14-serving-test container is absent.
+services:
+  serving:
+    image: postgres:15-alpine
+    container_name: il14-serving-test
+    environment:
+      POSTGRES_DB: il14
+      POSTGRES_USER: ${SERVING_DB_USER:?required}
+      POSTGRES_PASSWORD: ${SERVING_DB_PASSWORD:?required}
+    volumes:
+      - existing_serving:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d il14"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  existing_serving:
+    external: true
+    name: il14-serving-test-data

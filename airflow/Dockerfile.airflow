@@ -1,0 +1,5 @@
+FROM apache/airflow:3.1.0-python3.12
+COPY requirements-airflow.txt /tmp/requirements-airflow.txt
+RUN pip install --no-cache-dir --constraint /home/airflow/constraints.txt -r /tmp/requirements-airflow.txt && pip check
+COPY --chmod=755 airflow-entrypoint.sh /usr/local/bin/il14-airflow-entrypoint
+ENTRYPOINT ["/usr/bin/dumb-init", "--", "/usr/local/bin/il14-airflow-entrypoint"]

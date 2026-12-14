@@ -1,0 +1,6 @@
+apache-airflow==3.1.0
+apache-airflow-providers-ssh
+boto3
+requests
+python-dotenv
+pyarrow

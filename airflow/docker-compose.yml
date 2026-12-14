@@ -1,0 +1,147 @@
+name: il14-airflow
+x-airflow-common: &airflow-common
+  image: il14-airflow:3.1.0
+  build: {context: ., dockerfile: Dockerfile.airflow}
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: ${AIRFLOW_DB_URI:?required}
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: utc
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?required}
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/auth/passwords.json
+    PYTHONPATH: /opt/il14
+    IL14_ENVIRONMENT: local
+    IL14_ROUTE_ID: ${IL14_ROUTE_ID:-1}
+    IL14_ENABLE_STOPS: ${IL14_ENABLE_STOPS:-false}
+    IL14_DATASET_ID: ${IL14_DATASET_ID:-mbta-observed}
+    MINIO_ENDPOINT: http://host.docker.internal:9000
+    MINIO_BUCKET: il14-test
+    MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?required}
+    MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?required}
+  volumes:
+    - ./dags:/opt/airflow/dags:ro
+    - ./logs:/opt/airflow/logs
+    - ./.auth:/opt/airflow/auth
+    - ../scripts:/opt/il14/scripts:ro
+  secrets: [airflow_key, known_hosts]
+  depends_on:
+    airflow-init: {condition: service_completed_successfully}
+  restart: unless-stopped
+
+services:
+  airflow-postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: ${AIRFLOW_DB_USER:?required}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?required}
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d airflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+  airflow-init:
+    <<: *airflow-common
+    command:
+      - bash
+      - -ec
+      - |
+        airflow db migrate
+        airflow pools set il14_spark 1 "IL14 Spark local"
+        airflow pools set il14_grafana_refresh 1 "IL14 PostgreSQL refresh"
+    depends_on:
+      airflow-postgres: {condition: service_healthy}
+    restart: "no"
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports: ["127.0.0.1:8080:8080"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/v2/version"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    depends_on:
+      airflow-apiserver: {condition: service_healthy}
+      spark-runtime: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$$HOSTNAME\""]
+      interval: 60s
+      timeout: 25s
+      retries: 4
+      start_period: 60s
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type DagProcessorJob --hostname \"$$HOSTNAME\""]
+      interval: 60s
+      timeout: 25s
+      retries: 4
+      start_period: 60s
+  airflow-triggerer:
+    <<: *airflow-common
+    command: triggerer
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type TriggererJob --hostname \"$$HOSTNAME\""]
+      interval: 60s
+      timeout: 25s
+      retries: 4
+      start_period: 60s
+  spark-runtime:
+    image: il14-spark-ssh:3.5.9
+    build: {context: .., dockerfile: airflow/Dockerfile.spark-ssh}
+    hostname: spark-runtime
+    networks: [default, kafka-local]
+    working_dir: /app
+    restart: unless-stopped
+    environment:
+      IL14_ENVIRONMENT: local
+      IL14_S3_ENDPOINT: http://host.docker.internal:9000
+      IL14_BUCKET: il14-test
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      IL14_GTFS_URI: ${IL14_GTFS_URI:-}
+      IL14_STREAM_MODE: ${IL14_STREAM_MODE:-available-now}
+      IL14_MODEL_VERSION: ${IL14_MODEL_VERSION:-}
+      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:?required}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:?required}
+      IL14_GRAFANA_DB_URL: postgresql://il14-serving-test:5432/il14
+      IL14_GRAFANA_DB_USER: ${SERVING_DB_USER:?required}
+      IL14_GRAFANA_DB_PASSWORD: ${SERVING_DB_PASSWORD:?required}
+      IL14_ALLOW_OBSERVED_REFRESH: "true"
+    secrets: [airflow_spark_public_key, ssh_host_ed25519_key, ssh_host_ed25519_key.pub]
+    healthcheck:
+      test: ["CMD-SHELL", "ssh-keyscan -T 3 -t ed25519 localhost 2>/dev/null | grep -q ssh-ed25519"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    mem_limit: 2g
+    cpus: 2.0
+
+networks:
+  kafka-local:
+    external: true
+    name: ${IL14_KAFKA_NETWORK:-bigdata_project_il14_il14-network}
+
+volumes:
+  airflow_postgres_data:
+
+secrets:
+  airflow_key:
+    file: ${IL14_SSH_DIR:?required}/il14_spark_key
+  known_hosts:
+    file: ${IL14_SSH_DIR:?required}/known_hosts
+  airflow_spark_public_key:
+    file: ${IL14_SSH_DIR:?required}/il14_spark_key.pub
+  ssh_host_ed25519_key:
+    file: ${IL14_SSH_DIR:?required}/ssh_host_ed25519_key
+  ssh_host_ed25519_key.pub:
+    file: ${IL14_SSH_DIR:?required}/ssh_host_ed25519_key.pub

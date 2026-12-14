@@ -1,0 +1,12 @@
+.validation/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.log
+*.pyc
+.env.local
+logs/
+.auth/
+__pycache__/

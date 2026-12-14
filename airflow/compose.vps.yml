@@ -1,0 +1,32 @@
+x-vps-storage: &vps-storage
+  IL14_ENVIRONMENT: vps
+  MINIO_ENDPOINT: ${VPS_MINIO_ENDPOINT:?required}
+  MINIO_BUCKET: ${VPS_BUCKET:?required}
+services:
+  airflow-init:
+    environment: *vps-storage
+    networks: [default, team]
+  airflow-apiserver:
+    environment: *vps-storage
+    networks: [default, team]
+  airflow-dag-processor:
+    environment: *vps-storage
+    networks: [default, team]
+  airflow-scheduler:
+    environment: *vps-storage
+    networks: [default, team]
+  airflow-triggerer:
+    environment: *vps-storage
+    networks: [default, team]
+  spark-runtime:
+    environment:
+      IL14_ENVIRONMENT: vps
+      IL14_BUCKET: ${VPS_BUCKET:?required}
+      IL14_S3_ENDPOINT: ${VPS_MINIO_ENDPOINT:?required}
+      IL14_GRAFANA_DB_URL: ${VPS_SERVING_DB_URL:?required}
+      IL14_ALLOW_OBSERVED_REFRESH: ${VPS_ENABLE_SERVING:-false}
+    networks: [default, team]
+networks:
+  team:
+    external: true
+    name: ${VPS_TEAM_NETWORK:?required}
