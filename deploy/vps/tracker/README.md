@@ -30,3 +30,32 @@ continues to proxy the existing loopback address.
 
 A failed rollout is held for the same commit after rollback. Inspect the
 journal and publish a corrected commit.
+
+## Refresh the Hudi views on the VPS
+
+Install the export timer to generate both website JSON files from the active
+Hudi tables. The export uses the Spark image from the verified application
+release. It runs separately from both streaming applications and writes only
+to the tracker's existing `.data` directory. No data files travel through Git.
+
+From this directory on the VPS:
+
+```sh
+install -D -m 0755 refresh-exports.sh /usr/local/lib/il14-autodeploy/refresh-tracker-exports.sh
+install -m 0644 il14-web-exports.service il14-web-exports.timer /etc/systemd/system/
+printf '%s\n' 'TRACKER_DEPLOY_DIR=/root/il14-tracker-ty0nCo' > /etc/il14-web-exports.env
+chmod 600 /etc/il14-web-exports.env
+systemctl daemon-reload
+systemctl enable --now il14-web-exports.timer
+systemctl start --no-block il14-web-exports.service
+journalctl -u il14-web-exports.service -f
+```
+
+The default windows are three available Hudi snapshots and seven days ending
+on the latest recorded Gold service date. Each file is replaced atomically
+after its export succeeds. Use `TRACKER_EXPORT_ROUTE` or
+`TRACKER_EXPORT_PERFORMANCE_DAYS` in the systemd environment file to scope
+the scheduled reads. To use a dedicated read-only MinIO identity, set
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the
+tracker directory's private `.env.exports`. Otherwise the job uses the
+existing lakehouse connection from the VPS application environment.

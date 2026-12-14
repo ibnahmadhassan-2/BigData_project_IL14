@@ -30,6 +30,9 @@ jobs:
           GRAFANA_ADMIN_PASSWORD: ci-placeholder
         run: |
           docker compose --env-file deploy/vps/.env.example -f deploy/vps/compose.yaml config --quiet
+          IL14_EXPORT_SCRIPTS=./web/scripts IL14_EXPORT_DATA=./web/.data \
+            docker compose --env-file deploy/vps/.env.example -f deploy/vps/tracker/compose.exports.yaml config --quiet
+          bash -n deploy/vps/tracker/refresh-exports.sh
           sh -n deploy/vps/grafana-reader.sh
           sh -n deploy/vps/refresh.sh
           python3 -m json.tool grafana/dashboards/il14.json >/dev/null

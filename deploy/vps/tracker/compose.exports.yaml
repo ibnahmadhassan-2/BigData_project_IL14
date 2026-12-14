@@ -1,0 +1,32 @@
+name: il14-web-exports
+
+services:
+  spark-export:
+    image: ${IL14_IMAGE_PREFIX:?Set the image prefix}-spark:${IL14_IMAGE_TAG:?Set the active release SHA}
+    init: true
+    cpus: 1.0
+    mem_limit: 2g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+    environment:
+      IL14_S3_ENDPOINT: ${IL14_S3_ENDPOINT:?Set the IL-14 MinIO endpoint}
+      IL14_BUCKET: ${IL14_BUCKET:-il14}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set the MinIO access key}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set the MinIO secret key}
+    volumes:
+      - type: bind
+        source: ${IL14_EXPORT_SCRIPTS:?Set the active export scripts directory}
+        target: /app/web/scripts
+        read_only: true
+      - type: bind
+        source: ${IL14_EXPORT_DATA:?Set the tracker data directory}
+        target: /exports
+    networks: [app]
+
+networks:
+  app:
+    external: true
+    name: il14-app_default

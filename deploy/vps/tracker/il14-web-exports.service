@@ -1,0 +1,12 @@
+[Unit]
+Description=Refresh the IL-14 website exports from the Hudi lakehouse
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/il14-autodeploy.env
+EnvironmentFile=/etc/il14-web-exports.env
+ExecStart=/usr/local/lib/il14-autodeploy/refresh-tracker-exports.sh
+TimeoutStartSec=25min

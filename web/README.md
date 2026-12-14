@@ -7,6 +7,7 @@ The browser starts a position check every three seconds when requests complete w
 ## VPS deployment
 
 The GitHub release builds the tracker image. See [tracker release deployment](../deploy/vps/tracker/README.md) to update the existing VPS Compose project from verified releases.
+The same guide installs the VPS timer that generates both Hudi-backed website views from the live lakehouse.
 
 Run this website as a separate Docker Compose project. The default configuration fetches MBTA directly so the entire bus network is available even if the IL-14 ingestion deployment only follows certain routes. Docker Compose binds the website to loopback by default. To open it from a device with Tailscale access to the VPS, bind it to the VPS's Tailscale IP:
 

@@ -150,7 +150,7 @@ export function RoutePerformance({ route }: { route: BusRoute }) {
             <span>P90 <strong>{signedMinutes(selectedHour.p90)}</strong></span>
           </div>
         </section>
-        <p className="performance-footnote">Source: MBTA LAMP and archived GTFS, aggregated in Spark Gold. P90 is the delay at or below which 90% of matched arrivals in that hour fall.</p>
+        <p className="performance-footnote">Spark Gold export refreshed <time dateTime={data.exportedAt}>{hourDetail.format(new Date(data.exportedAt))} ET</time>. Source: MBTA LAMP and archived GTFS. P90 is the delay at or below which 90% of matched arrivals in that hour fall.</p>
       </>}
   </section>;
 }

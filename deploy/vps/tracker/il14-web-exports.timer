@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh IL-14 Hudi website exports every 30 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=30min
+Unit=il14-web-exports.service
+
+[Install]
+WantedBy=timers.target
