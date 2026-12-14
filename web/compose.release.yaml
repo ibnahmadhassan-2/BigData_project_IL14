@@ -1,0 +1,3 @@
+services:
+  tracker:
+    image: ${IL14_IMAGE_PREFIX:?Set the repository image prefix}-tracker:${IL14_IMAGE_TAG:?Set the tested release SHA}

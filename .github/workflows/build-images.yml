@@ -32,7 +32,7 @@ jobs:
           docker compose --env-file deploy/vps/.env.example -f deploy/vps/compose.yaml config --quiet
           sh -n deploy/vps/grafana-reader.sh
           sh -n deploy/vps/refresh.sh
-          python3 -m json.tool grafana/dashboards/il14.json >/dev/null
+          python3 -m json.tool grafana/dashboards/il14_overview.json >/dev/null
 
       - name: Build and check producer image
         run: |
@@ -50,9 +50,31 @@ jobs:
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" .
           docker run --rm --network none "$spark_image" python -c \
-            'from grafana.refresh_serving import refresh; from ml import train; from spark.monitoring import PipelineMonitor'
+            'from grafana.refresh_serving import refresh_serving_database'
           docker run --rm --network none "$spark_image" python -m spark.offline
           docker run --rm --network none "$spark_image" python -m spark.mbta_fixture
+
+      - name: Build and check tracker image
+        run: |
+          tracker_image="$IL14_IMAGE_PREFIX-tracker:$IL14_IMAGE_TAG"
+          docker build --file web/Dockerfile --tag "$tracker_image" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" web
+          docker compose --env-file /dev/null -f web/compose.yaml -f web/compose.vps.yaml \
+            -f web/compose.release.yaml config --quiet
+          docker run --rm --network none -i --env TRACKER_TOPOLOGY_AIRFLOW=https://airflow.example.com "$tracker_image" sh -eu <<'SMOKE'
+          node server.js &
+          node <<'JS'
+            (async () => {
+              for (let attempt = 0; attempt < 30; attempt++) {
+                const response = await fetch("http://127.0.0.1:3014/system?tab=endpoints").catch(() => null);
+                if (response?.ok && (await response.text()).includes("https://airflow.example.com/")) return;
+                await new Promise(resolve => setTimeout(resolve, 500));
+              }
+              throw new Error("Tracker endpoint directory did not become ready");
+            })().catch(error => { console.error(error); process.exitCode = 1; });
+          JS
+          SMOKE
 
       - name: Publish the tested images
         if: inputs.publish
@@ -62,3 +84,4 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$IL14_IMAGE_PREFIX-producer:$IL14_IMAGE_TAG"
           docker push "$IL14_IMAGE_PREFIX-spark:$IL14_IMAGE_TAG"
+          docker push "$IL14_IMAGE_PREFIX-tracker:$IL14_IMAGE_TAG"

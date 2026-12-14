@@ -1,0 +1,12 @@
+services:
+  tracker:
+    networks:
+      - default
+      - app
+    volumes:
+      - ./.data:/app/.data:ro
+
+networks:
+  app:
+    external: true
+    name: il14-app_default
