@@ -47,8 +47,14 @@ if [[ -f "$tracker_dir/.env.exports" ]]; then
 fi
 compose=(docker compose "${env_files[@]}" -f "$compose_file")
 "${compose[@]}" config --quiet
+# Older Compose releases do not support a --pull option on `compose run`.
+spark_image="$IL14_IMAGE_PREFIX-spark:$IL14_IMAGE_TAG"
+if ! docker image inspect "$spark_image" >/dev/null 2>&1; then
+    printf 'The active Spark image is unavailable locally: %s\n' "$spark_image" >&2
+    exit 1
+fi
 run_export() {
-    "${compose[@]}" run --rm --no-deps --pull never spark-export python -u "$@"
+    "${compose[@]}" run --rm --no-deps spark-export python -u "$@"
 }
 
 history_options=()
