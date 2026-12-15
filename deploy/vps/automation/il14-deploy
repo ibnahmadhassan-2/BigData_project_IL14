@@ -1,0 +1,11 @@
+#!/bin/sh
+# Run one deployment check and show the log entries from this invocation.
+started_at=$(date '+%Y-%m-%d %H:%M:%S')
+status=0
+systemctl start il14-autodeploy.service || status=$?
+journalctl -u il14-autodeploy.service --since "$started_at" --no-pager || {
+    if [ "$status" -eq 0 ]; then
+        status=1
+    fi
+}
+exit "$status"

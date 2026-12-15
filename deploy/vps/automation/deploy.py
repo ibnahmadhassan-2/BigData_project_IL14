@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pull a tested IL-14 release and verify it on the existing VPS stack."""
+"""Deploy a tested IL-14 application and Airflow release on the existing VPS."""
 
 import argparse
 from contextlib import contextmanager
@@ -49,6 +49,8 @@ class Deployment:
         self.image_prefix = f"ghcr.io/{self.repo.lower()}"
         self.state_dir = Path(os.getenv("IL14_DEPLOY_STATE_DIR", "/var/lib/il14-autodeploy"))
         self.env_file = Path(os.getenv("IL14_VPS_ENV_FILE", "/root/il14-app/.env.vps"))
+        self.airflow_env_file = Path(os.getenv(
+            "IL14_AIRFLOW_ENV_FILE", "/root/il14-airflow-private/vps.env"))
         self.token = os.getenv("IL14_GITHUB_READ_TOKEN")
         self.state_path = self.state_dir / "state.json"
         self.split_positions = os.getenv("IL14_POSITIONS_SPLIT", "false").lower() == "true"
@@ -120,6 +122,38 @@ class Deployment:
             files.extend(("-f", str(Path(release["path"]) / POSITIONS_OVERLAY)))
         return command("docker", "compose", "-p", "il14-app", "--env-file", str(self.env_file),
                        *files, *args, env=env, capture=capture, timeout=timeout)
+
+    def airflow_compose(self, release, *args, capture=False, timeout=120):
+        root = Path(release["path"])
+        base = root / "airflow/docker-compose.yml"
+        overlay = root / "airflow/compose.vps.yml"
+        if not base.is_file() or not overlay.is_file():
+            raise DeployError("This release does not include the production Airflow Compose files")
+        if not self.airflow_env_file.is_file():
+            raise DeployError(f"Airflow private env file is missing: {self.airflow_env_file}")
+        return command("docker", "compose", "--env-file", str(self.airflow_env_file),
+                       "-f", str(base), "-f", str(overlay), *args,
+                       capture=capture, timeout=timeout)
+
+    def prepare_airflow(self, release):
+        """Build and roll the Airflow batch runtime from this verified main checkout."""
+        root = Path(release["path"])
+        self.airflow_compose(release, "config", "--quiet")
+        # Dockerfile.spark-ssh inherits this shared Spark image; rebuild it first so
+        # changes in spark/storage.py are included in the runtime used for batch jobs.
+        command("docker", "build", "-f", str(root / "airflow/Dockerfile.spark"),
+                "-t", "il14-spark:3.5.9", str(root), timeout=1200)
+        self.airflow_compose(release, "build", timeout=1800)
+        running = self.airflow_compose(
+            release, "exec", "-T", "airflow-postgres", "sh", "-ec",
+            "psql -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" -Atc \"SELECT count(*) FROM task_instance WHERE state = 'running'\"",
+            capture=True, timeout=20)
+        if int(running) != 0:
+            print(f"Airflow update postponed: {running} task(s) are running.")
+            return False
+        self.airflow_compose(release, "up", "-d", "--wait", "--wait-timeout", "300",
+                             timeout=600)
+        return True
 
     def checkout(self, sha):
         releases = self.state_dir / "releases"
@@ -232,8 +266,9 @@ class Deployment:
             self.rollback(state)
             return
         sha = self.main_sha()
-        if sha == active["sha"] and self.wants_split(active) == bool(active.get("positions_split")):
-            print(f"Already running main release {sha[:12]}")
+        app_is_current = sha == active["sha"] and self.wants_split(active) == bool(active.get("positions_split"))
+        if app_is_current and state.get("airflow_sha") == sha:
+            print(f"Already running main release {sha[:12]} (application and Airflow)")
             return
         failed_mode = bool(state.get("failed_positions_split"))
         if sha == state.get("failed") and failed_mode == self.split_positions and not retry:
@@ -247,8 +282,17 @@ class Deployment:
         if self.wants_split(candidate):
             candidate["positions_split"] = True
         self.compose(candidate, "config", "--quiet")
+        self.airflow_compose(candidate, "config", "--quiet")
         if dry_run:
-            print(f"Ready to deploy {sha[:12]}. No containers changed.")
+            print(f"Ready to deploy application and Airflow from {sha[:12]}. No containers changed.")
+            return
+
+        if app_is_current:
+            print(f"Application already runs {sha[:12]}; updating Airflow from the same release.", flush=True)
+            if self.prepare_airflow(candidate):
+                state["airflow_sha"] = sha
+                self.save_state(state)
+                print(f"Verified Airflow services for release {sha}")
             return
 
         self.compose(candidate, "pull", *self.services(candidate), timeout=480)
@@ -274,7 +318,14 @@ class Deployment:
             self.rollback(pending)
             raise
         self.save_state({"active": candidate, "previous": active})
-        print(f"Verified and activated release {sha}")
+        print(f"Verified application release {sha}; deploying Airflow from the same checkout.", flush=True)
+        if self.prepare_airflow(candidate):
+            state = self.read_state()
+            state["airflow_sha"] = sha
+            self.save_state(state)
+            print(f"Verified and activated application and Airflow release {sha}")
+        else:
+            print(f"Application release {sha} is active; Airflow remains on its previous release until tasks finish.")
 
 
 def main():

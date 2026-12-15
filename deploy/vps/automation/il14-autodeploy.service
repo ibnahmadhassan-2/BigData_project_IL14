@@ -1,0 +1,12 @@
+[Unit]
+Description=Deploy the tested IL-14 application and Airflow release
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/il14-autodeploy.env
+ExecStart=/usr/bin/python3 /usr/local/lib/il14-autodeploy/deploy.py
+TimeoutStartSec=90min

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check GitHub for a tested IL-14 release
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+Unit=il14-autodeploy.service
+
+[Install]
+WantedBy=timers.target
