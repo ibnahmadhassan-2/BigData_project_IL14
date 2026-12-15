@@ -24,7 +24,8 @@ RUN set -eu; spark_jars=$(python -c 'from pathlib import Path; import pyspark; p
       org/apache/hudi/hudi-spark3.5-bundle_2.12/1.1.1/hudi-spark3.5-bundle_2.12-1.1.1.jar \
       org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar \
       com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar; \
-    do curl -fsSL --retry 3 "https://repo.maven.apache.org/maven2/$artifact" \
+    do curl -fsSL --retry 8 --retry-all-errors --retry-delay 10 --retry-max-time 180 \
+       "https://repo.maven.apache.org/maven2/$artifact" \
        -o "$spark_jars/${artifact##*/}"; done
 COPY contracts contracts
 COPY spark spark
