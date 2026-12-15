@@ -98,50 +98,65 @@ uniquement la présence du socket.
    conserver un run actif. Dans ce cas, attendre sa clôture avant la bascule.
    Sortir les anciennes copies Silver du répertoire de découverte ou renommer
    leur extension en .disabled. Conserver les logs, les volumes et les offsets.
-2. Choisir le bucket existant du Gold horaire. En mode séparé, il14-kafka-test
-   reçoit Kafka et il14-test contient ML et historique. En mode unifié,
-   utiliser il14-test partout. Vérifier le contenu et les droits avant démarrage.
-3. Prévoir deux JVM supplémentaires et assez de mémoire. Après les contrôles,
-   lancer une seule instance par source. Les commandes ci-dessous supposent
-   un laboratoire séparé avec un bucket Kafka déjà créé dans MinIO.
-   Les noms fixes évitent les doublons sur ce moteur Docker.
-   Ne pas relancer les commandes si les conteneurs existent déjà.
+2. Vérifier que le laboratoire fonctionne en mode séparé. Le projet
+   `il14-lab-streaming` rejoint le réseau existant `il14-lab_default`.
+   Il utilise exclusivement `il14-kafka-test` dans MinIO, comme Gold horaire.
+   Vérifier les droits et les checkpoints avant le premier lancement.
+   Ne pas utiliser ce fichier Compose pour un laboratoire unifié ou pour il14-proof.
+3. Prévoir deux JVM supplémentaires (limite de 2 Gio chacune) en plus du worker
+   batch. Les noms de conteneurs fixes empêchent une mise à l’échelle accidentelle
+   sur le moteur local. Ne jamais lancer une seconde copie via `docker run`.
+
+### Redémarrage du laboratoire existant
+
+Depuis la racine du dépôt avec Docker Desktop Linux et le fichier privé d’origine.
+La pile batch possède déjà l’image `il14-spark:3.5.9`. La reconstruire via le
+service spark du laboratoire si elle manque. Le démarrage ne crée pas de topics
+et ne lance ni les producteurs ni Bronze.
 
 ```powershell
+$lab = @('compose','--env-file','airflow/.env.local','-f','airflow/compose.local.yml','-f','airflow/compose.broker.yml')
+$live = @('compose','--env-file','airflow/.env.local','-f','airflow/compose.streaming.yml')
+docker @lab up -d --wait
 docker @lab exec -T orchestrator airflow dags list-import-errors
 docker @lab exec -T orchestrator airflow dags list --local
 docker @lab exec -T db psql -U postgres -d airflow -c "SELECT dag_id,run_id,state FROM dag_run WHERE state IN ('running','queued')"
 docker @lab exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server kafka:29092
 docker ps
-# Seulement après confirmation de l'absence d'un autre writer
-$bucket = 'il14-kafka-test'
-foreach ($source in 'positions','mbta') {
-    docker @lab run -d --no-deps --name "il14-lab-live-$source" -e "IL14_BUCKET=$bucket" spark python -m spark.stream --source $source --trigger continuous
-}
-docker logs --tail 40 il14-lab-live-positions
-docker logs --tail 40 il14-lab-live-mbta
+docker @live config -q
+# Continuer uniquement si aucun autre writer ne cible ces tables.
+docker @live up -d
+docker @live ps
+docker @live logs --tail 30
+docker @lab exec -T orchestrator python -B /opt/local/stream_status.py
 ```
 
-Ces processus indépendants nécessitent une supervision et une politique de
-redémarrage. Contrôler plusieurs lots terminés avec de nouveaux offsets,
-les commits sous `checkpoints/silver/{vehicle_positions_v1,mbta_live_v1}`
-et les snapshots Hudi correspondants. Vérifier ensuite une échéance Gold
-avec des arrivées appariées dans les 24 heures closes. Le CLI sans --local
-peut afficher des versions historiques. Vérifier is_stale dans la table dag.
-Ne jamais utiliser un changement de bucket ou de checkpoint pour reprendre
-un flux existant. Éviter --publish-positions si Airflow publie les positions.
+Relancer la dernière commande après de nouveaux messages. Elle lit les deux
+derniers lots validés, la somme des offsets par topic et les derniers commits
+Hudi. Elle suppose que les quatre tables ont déjà reçu des données. Un offset
+réservé sans fichier commits correspondant ne constitue pas un succès. Les
+identifiants de requêtes doivent rester stables après redémarrage. Les horaires
+peuvent rester inchangés en l’absence de nouvelle publication GTFS.
 
-**Pour travailler sur un nouveau poste sans les anciennes archives.** Sur volumes
-neufs seulement, ajouter LAB_UNIFIED=true au fichier privé .env.local avant le
-premier démarrage. Le démarrage unifié crée il14-test s'il manque.
-Les traitements partagent alors cette
-racine. Ne pas utiliser seed, les fixtures, kafka_store ou les copies @once.
-Créer les topics puis alimenter Kafka. Démarrer les flux ci-dessus avec
-il14-test puis tester Gold. Pour ML planifié, suivre le protocole simulateur ci-dessous.
+Docker applique `unless-stopped`. Après un arrêt manuel, utiliser `up -d`.
+Pour redémarrer un seul flux, par exemple après un lot terminé, exécuter
+`docker @live restart positions` ou `docker @live restart mbta`. Vérifier
+la reprise avant de redémarrer l’autre. Un arrêt en cours de micro-lot peut
+produire des erreurs Spark de fermeture. Vérifier que le prochain lot est
+validé, que les commits Hudi avancent et que les clés restent uniques.
+Pour arrêter le projet, exécuter `docker @live stop` puis `docker @lab stop`.
+Conserver les volumes, le réseau et les checkpoints. Une politique de
+redémarrage ne détecte pas à elle seule un flux bloqué.
+
+Le CLI sans --local peut afficher des versions historiques. Vérifier is_stale
+dans la table dag. Ne pas activer --publish-positions en même temps que la
+publication horaire des positions. Vérifier Gold sur une fenêtre avec des
+arrivées appariées dans les 24 heures closes.
+
+Pour ML planifié, suivre le protocole simulateur ci-dessous.
 Pour un test manuel sur observations, charger cinq jours avec le DAG quotidien.
 Sélectionner la version et l'intervalle dans la copie Grafana.
-Cette variante a été vérifiée au niveau du routage uniquement. Les données de
-novembre et le contenu des volumes ne sont pas distribués avec Git.
+Les données de novembre et le contenu des volumes ne sont pas distribués avec Git.
 
 ## Installation indépendante de contrôle
 

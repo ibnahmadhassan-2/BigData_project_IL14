@@ -16,16 +16,52 @@ fonctionne en mode séparé. Les dates des runs sont les dates logiques UTC.
 | Quotidien du 14 à 17 h | Sept tâches en succès dans l’historique. Sans relancer l’ingestion, relecture du manifest, contrôle des deux empreintes et recalcul Spark identique au JSON MinIO du 13 pour la ligne 1. PostgreSQL confirme 1 745 passages sur 21 heures. |
 | Grafana | Les 16 requêtes ont répondu sans erreur sur les périodes testées. Certains panneaux sont vides selon les dates et le modèle sélectionnés. |
 
-### Limite de la bascule
+### Bascule sur les checkpoints du laboratoire séparé
 
-L’ancien run du 15 à 16 h 11 reste marqué running. Positions est terminé,
-MBTA sans état. Le DAG et ses deux copies sont suspendus et marqués is_stale.
-La liste issue des métadonnées les montre encore. Aucun historique supprimé.
-Les deux fichiers de répétition Silver ont reçu le suffixe local .disabled.
-Le worker initial ne présentait aucun processus Java. Aucun flux permanent
-n’a été démarré sur leurs checkpoints. La clôture du run doit précéder la bascule.
+Le 15 décembre, le run borné de 16 h 11 UTC était incomplet. La tâche positions
+avait réussi et MBTA n’avait pas démarré. Après contrôle de l’absence de
+tâches actives et de JVM sur le worker, l’API Airflow a enregistré ce run en
+échec. Le DAG et les deux copies restent suspendus et marqués is_stale.
+Les fichiers de répétition Silver ont reçu le suffixe local .disabled.
+L’historique reste consultable. Aucune erreur d’import au contrôle final.
 
-### Essai de streaming isolé
+Les conteneurs il14-lab-live-positions et il14-lab-live-mbta ont démarré à
+16 h 47 UTC sur le réseau il14-lab_default, avec la politique unless-stopped.
+Ils reprennent les checkpoints d’origine sous il14-kafka-test/checkpoints/silver.
+Les offsets ci-dessous sont des sommes par topic sur les trois partitions.
+
+| Source | Avant bascule | Dernier lot avant redémarrage | Après redémarrage |
+|---|---|---|---|
+| positions_vehicules | 14 · 1 794 | 18 · 4 781 | 19 · 4 810 puis 32 · 5 209 |
+| predictions_arrets | 4 · 17 200 | 5 · 64 393 | 6 · 71 079 |
+| horaires_theoriques | 4 · 56 904 | 5 · 56 904 | 6 · 56 904, identique au broker au contrôle |
+
+Les redémarrages Docker ont été effectués séparément à 16 h 50 et 16 h 53 UTC.
+Les deux objets metadata des checkpoints ont conservé leurs ETag. Les identifiants
+Spark sont restés b5c9992d-a8cb-4a0f-987c-04b24e075fed pour positions et
+3cc953f2-2297-40f4-b9e2-3ee15812c86f pour MBTA. Des erreurs de fermeture
+Py4J et Spark sont apparues à l’arrêt de positions. La reprise a validé le
+lot suivant et les journaux des deux nouveaux processus ont confirmé les écritures.
+Le contrôle du réseau, des commandes des conteneurs, du worker et des runs
+Airflow n’a révélé aucun deuxième writer sur les mêmes tables.
+
+Relecture Spark en lecture seule vers 16 h 56 UTC, flux actifs. Chaque table
+a été lue séparément. Les commits Hudi peuvent précéder la validation du
+micro-lot Kafka qui les produit.
+
+| Snapshot Silver | Lignes | Clés distinctes | Dernier instant Hudi lu |
+|---|---:|---:|---|
+| vehicle_positions_v1 | 5 208 | 5 208 event_id | 20261215165522721 |
+| mbta_schedules_v1 | 56 904 | 56 904 record_id | 20261215160749412 |
+| mbta_predictions_v1 | 73 331 | 73 331 record_id | 20261215165520884 |
+| mbta_stop_delays_v1 | 126 462 | 126 462 record_id | 20261215165436007 |
+
+Les trois DAGs sont actifs, leurs derniers runs sont en succès et leurs
+contrats de calendrier et de routage ont été revérifiés. Ces runs ont précédé
+la bascule. Le test de reprise porte sur les conteneurs de streaming, sans
+redémarrage complet de Docker Desktop. Voir le [guide de reprise](GUIDE_LOCAL.md#silver-continu).
+
+### Essai de streaming isolé avant bascule
 
 L’essai utilise les topics réels du broker privé et le préfixe neuf
 `s3a://il14-test/validation/continuous-e0cfbabe1729`. Les sources sont
@@ -45,8 +81,8 @@ Les snapshots MBTA relus contiennent 56 904 horaires, 57 522 prédictions et
 Le premier lot MBTA a pris environ 406 secondes, le deuxième 71 secondes.
 L’intervalle cible de dix secondes ne garantit donc pas cette latence.
 
-L’inventaire des chemins de checkpoints d’origine est inchangé. Les derniers
-commits du bucket il14-kafka-test restent 14 pour positions et 4 pour MBTA.
+Pendant cet essai préliminaire, les derniers commits du bucket il14-kafka-test
+sont restés à 14 pour positions et 4 pour MBTA, avant la bascule permanente.
 L’essai ne valide ni une exploitation permanente ni le démarrage de Bronze.
 Les données de validation et les checkpoints sont conservés.
 

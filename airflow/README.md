@@ -115,7 +115,8 @@ Spark consomme Kafka en micro-lots continus et écrit Silver Hudi. Airflow lit
 ces snapshots pour Gold. Le traitement LAMP quotidien écrit des tables observées
 distinctes. Le retrait du DAG minute évite un deuxième writer sur les mêmes
 tables et checkpoints. Ni le scheduler ni le worker batch ne démarrent les flux.
-Voir le [démarrage et les contrôles](GUIDE_LOCAL.md#silver-continu).
+Le laboratoire séparé utilise [deux services Docker permanents](compose.streaming.yml)
+avec redémarrage automatique. Voir le [démarrage et les contrôles](GUIDE_LOCAL.md#silver-continu).
 
 Dans le laboratoire séparé, la publication horaire depuis `il14-kafka-test`
 actualise uniquement Gold horaire et les dernières positions disponibles.

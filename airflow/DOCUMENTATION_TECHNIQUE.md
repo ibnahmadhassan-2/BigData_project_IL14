@@ -140,6 +140,15 @@ de micro-lots successifs. Le retard peut augmenter si un lot dure plus de dix
 secondes. Le paramètre historique IL14_STREAM_MODE du Compose ne lance aucun service.
 L’adaptateur refuse désormais les anciennes commandes stream.
 
+[compose.streaming.yml](compose.streaming.yml) définit deux services autonomes
+dans le projet il14-lab-streaming. Ils utilisent l’image Spark locale, sans
+montage du socket de soumission Airflow. Chaque processus reçoit SIGTERM à
+l’arrêt avec un délai de deux minutes. Docker redémarre les processus sortis
+selon unless-stopped. Le réseau et le stockage proviennent du laboratoire
+séparé. La [sonde en lecture seule](local/stream_status.py) compare les lots
+validés et affiche les commits des quatre tables. Les noms fixes des conteneurs
+ne protègent pas des processus lancés ailleurs sur les mêmes chemins.
+
 Positions lit positions_vehicules. MBTA rapproche horaires_theoriques et
 predictions_arrets. Le flux optionnel stops lit stop_events_v1 et exige
 IL14_GTFS_URI ainsi que son checkpoint checkpoints/silver/stop_delays_v1.
