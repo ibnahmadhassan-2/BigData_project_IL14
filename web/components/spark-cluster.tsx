@@ -140,7 +140,7 @@ export function SparkCluster({ snapshot, failed, paused, formatTime }: {
       const matchingDriver = application.id === "positions-app" ? liveDriver : historyDriver;
       const driver = driverNodes.find((node) => node.id === matchingDriver?.id);
       return driver ? [{ from: driver, to: application, kind: "execution",
-        engaged: driver.status === "Online" && driver.applicationIds.includes(application.subtitle) }] : [];
+        engaged: driver.status === "Online" && matchingDriver.applicationIds.includes(application.subtitle) }] : [];
     }),
     ...sinks.map((to, index): DiagramEdge => {
       const write = snapshot.writes[index === 0 ? "postgres" : "hudi"];
