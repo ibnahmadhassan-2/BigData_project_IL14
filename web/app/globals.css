@@ -255,11 +255,16 @@ button:disabled { cursor: default; }
 .follow-button:hover { background: #ff9c80; }
 .follow-button[aria-pressed="true"] { background: #352827; color: #ffd4c6; }
 .next-stops { display: grid; gap: 6px; }
+.arrival-time-zone { color: var(--muted); font-size: .72rem; font-weight: 500; }
 .next-stop {
   width: 100%; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px;
-  padding: 9px 7px; text-align: left; border-radius: 6px; color: #dbe3ec; font-size: .85rem;
+  padding: 9px 7px; text-align: left; border-radius: 6px; color: #dbe3ec; font-size: .85rem; background: #1b2835;
 }
-.next-stop:hover { background: #263442; }
+.next-stop-name { min-width: 0; overflow-wrap: anywhere; text-align: left; }
+button.next-stop-name:hover { text-decoration: underline; }
+.next-stop-times { grid-column: 2 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.next-stop-times dt { color: var(--muted); font-size: .7rem; }
+.next-stop-times dd { margin: 2px 0 0; font: 650 .76rem var(--mono); }
 .next-stop svg { color: var(--orange); }
 .next-stop strong { color: #ffcfbf; font: 650 .75rem var(--mono); }
 
@@ -544,13 +549,13 @@ button:disabled { cursor: default; }
 .topology-scroll { overflow-x: auto; background: #111923; border: 1px solid #303e4c; border-radius: 9px; scrollbar-color: #47576b #17202a; }
 .topology-scroll:focus-visible { outline: 2px solid var(--orange); outline-offset: 3px; }
 .topology-map {
-  position: relative; min-width: 1020px; width: 100%; aspect-ratio: 1144 / 516;
+  position: relative; min-width: 1200px; width: 100%;
   background-image: radial-gradient(#2a3949 1px, transparent 1px); background-size: 16px 16px;
 }
 .topology-lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .topology-node {
   position: absolute; transform: translate(-50%, -50%); display: flex; flex-direction: column; justify-content: center;
-  gap: 3px; width: 13.635%; height: 15.504%; text-align: left; padding: 6px 8px;
+  gap: 3px; text-align: left; padding: 6px 8px;
   border: 1px solid #455669; border-radius: 8px; background: #1a2633; color: var(--text);
   transition: background-color .25s, border-color .25s, box-shadow .25s;
 }

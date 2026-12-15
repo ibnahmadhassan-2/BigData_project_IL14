@@ -106,7 +106,9 @@ export function topologyEndpoints(cluster: EndpointNode[] | null): Record<string
     "kafka-ui": kafkaUI,
     "spark-controls": webEndpoint("Open Spark Controls", env.TRACKER_TOPOLOGY_SPARK_CONTROLS),
     "batch-runtime": webEndpoint("Batch Spark driver UI", env.TRACKER_TOPOLOGY_SPARK_BATCH_DRIVER),
+    "gold-jobs": webEndpoint("Batch Spark driver UI", env.TRACKER_TOPOLOGY_SPARK_BATCH_DRIVER),
     bronze: [...objectPath("Bronze prefix", "bronze/"), ...minio],
+    "historical-bronze": [...objectPath("LAMP Bronze prefix", "bronze/lamp/"), ...objectPath("GTFS reference prefix", "reference/gtfs/"), ...minio],
     live: driver,
     history: [...historyDriver, ...objectPath("Hudi vehicle history table", "silver/vehicle_positions_v1")],
     forecast: [...broker, ...stopTimes],
@@ -114,6 +116,8 @@ export function topologyEndpoints(cluster: EndpointNode[] | null): Record<string
     minio,
     postgres: postgresEndpoint(env.TRACKER_DATABASE_URL),
     silver: [...objectPath("Hudi table path", "silver/vehicle_positions_v1"), ...minio],
+    "forecast-silver": [...objectPath("Matched stop times", "silver/mbta_stop_delays_v1"), ...minio],
+    "observed-silver": [...objectPath("Observed stop delays", "silver/mbta_observed_stop_delays_v1"), ...minio],
     gold: [...objectPath("Gold prefix", "gold/"), ...minio],
     refresh: [{ label: "PostgreSQL serving table", address: "il14_route_hourly" }],
     airflow: [
@@ -165,8 +169,8 @@ export function endpointDirectory(): EndpointGroup[] {
   const groups: { title: string; ids: string[] }[] = [
     { title: "Dashboards and tracker", ids: ["grafana", "tracker"] },
     { title: "Spark cluster", ids: [...(endpoints["spark-controls"].length ? ["spark-controls"] : []), ...cluster.map((node) => node.id)] },
-    { title: "Brokers and storage", ids: ["kafka", ...(endpoints["kafka-ui"].length ? ["kafka-ui"] : []), "minio", "postgres", "silver", "gold", "bronze"] },
-    { title: "Acquisition and jobs", ids: ["airflow", "batch-runtime", "mbta", "producer", "stop-producer", "live", "history", "forecast", "refresh"] },
+    { title: "Brokers and storage", ids: ["kafka", ...(endpoints["kafka-ui"].length ? ["kafka-ui"] : []), "minio", "postgres", "silver", "forecast-silver", "observed-silver", "gold", "bronze", "historical-bronze"] },
+    { title: "Acquisition and jobs", ids: ["airflow", "batch-runtime", "gold-jobs", "mbta", "producer", "stop-producer", "live", "history", "forecast", "refresh"] },
   ];
   return groups.map(({ title, ids }) => ({
     title,

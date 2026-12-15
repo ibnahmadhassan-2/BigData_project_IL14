@@ -134,25 +134,49 @@ function StopDetails({
 }
 
 function VehicleDetails({
-  vehicle, arrivals, stops, now, following, onFollow, onSelectStop, route, onOpenRoute,
+  vehicle, arrivals, stops, now, following, paused, onFollow, onSelectStop, route, onOpenRoute,
 }: {
-  vehicle: Vehicle; arrivals: Arrival[]; stops: Stop[]; now: number; following: boolean;
+  vehicle: Vehicle; arrivals: Arrival[]; stops: Stop[]; now: number; following: boolean; paused: boolean;
   onFollow: () => void; onSelectStop: (id: string) => void; route?: BusRoute; onOpenRoute?: () => void;
 }) {
-  const upcoming = arrivals.filter((arrival) => arrival.tripId === vehicle.tripId &&
-    (!arrival.vehicleId || arrival.vehicleId === vehicle.id))
-    .flatMap((arrival) => {
-      const stop = stops.find((option) => option.id === arrival.stopId);
-      return stop ? [{ stop, arrival }] : [];
-    }).slice(0, 3);
-  const delay = delayLabel(upcoming[0]?.arrival.delay ?? null);
+  const { id: vehicleId, tripId, routeId } = vehicle;
+  const [fallback, setFallback] = useState<Arrival[] | null>(null);
+  const [fallbackFailed, setFallbackFailed] = useState(false);
+  const supplied = arrivals.filter((arrival) => arrival.tripId === tripId &&
+    (!arrival.vehicleId || arrival.vehicleId === vehicleId));
+  const hasSupplied = supplied.length > 0;
+  useEffect(() => {
+    if (hasSupplied || paused || !tripId) return;
+    const controller = new AbortController();
+    let timer: number;
+    async function refresh() {
+      try {
+        const query = new URLSearchParams({ route: routeId, trip: tripId, vehicle: vehicleId });
+        const response = await fetch(`/api/arrivals?${query}`, { signal: controller.signal, cache: "no-store" });
+        if (!response.ok) throw new Error("Arrivals unavailable");
+        const data: { arrivals: Arrival[] } = await response.json();
+        if (!controller.signal.aborted) {
+          setFallback(data.arrivals);
+          setFallbackFailed(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) setFallbackFailed(true);
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 15_000);
+      }
+    }
+    void refresh();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [hasSupplied, paused, routeId, tripId, vehicleId]);
+  const upcoming = (hasSupplied ? supplied : fallback ?? []).filter((arrival) => arrival.expected >= now).slice(0, 3);
+  const delay = delayLabel(upcoming[0]?.delay ?? null);
   return (
     <>
       <div className="detail-header">
         <div className="detail-context"><BusFront size={16} /> {destinationLabel(vehicle.direction, route)}</div>
         <h2>Bus {vehicle.label}</h2>
         <div className="status-row">
-          {upcoming[0]?.arrival.delay != null && <span className={`delay-pill delay-pill--${delay.tone}`}>{delay.text}</span>}
+          {upcoming[0]?.delay != null && <span className={`delay-pill delay-pill--${delay.tone}`}>{delay.text}</span>}
           <span>GPS updated {gpsAge(vehicle.observedAt, now)}</span>
         </div>
         <button type="button" className="follow-button" aria-pressed={following} onClick={onFollow}>
@@ -161,18 +185,27 @@ function VehicleDetails({
       </div>
       <div className="detail-body">
         {onOpenRoute && <button type="button" className="open-route-button" onClick={onOpenRoute}>Open route {route?.number ?? vehicle.routeId} <ChevronRight size={15} /></button>}
-        {!onOpenRoute && <h3>Next arrivals</h3>}
-        {!onOpenRoute && (upcoming.length > 0 ? (
+        <h3>Next arrivals <small className="arrival-time-zone">Boston time</small></h3>
+        {upcoming.length > 0 ? (
           <div className="next-stops">
-            {upcoming.map(({ stop, arrival }) => (
-              <button className="next-stop" type="button" key={arrival.id} onClick={() => onSelectStop(stop.id)}>
-                <MapPin size={16} />
-                <span>{stop.name.replace(" @ ", " & ")}</span>
+            {upcoming.map((arrival) => {
+              const stop = stops.find(({ id }) => id === arrival.stopId);
+              const name = (stop?.name ?? arrival.stopName ?? `Stop ${arrival.stopId}`).replace(" @ ", " & ");
+              return <div className="next-stop" key={arrival.id}>
+                <MapPin size={16} aria-hidden="true" />
+                {stop ? <button type="button" className="next-stop-name" onClick={() => onSelectStop(stop.id)}>{name}</button>
+                  : <span className="next-stop-name">{name}</span>}
                 <strong>{etaLabel((arrival.expected - now) / 1000)}</strong>
-              </button>
-            ))}
+                <dl className="next-stop-times">
+                  <div><dt>Scheduled</dt><dd>{arrival.scheduled === null ? "Unavailable" : timeLabel(arrival.scheduled, true)}</dd></div>
+                  <div><dt>MBTA predicted</dt><dd>{timeLabel(arrival.expected, true)}</dd></div>
+                </dl>
+              </div>;
+            })}
           </div>
-        ) : <div className="detail-empty">No upcoming arrivals reported for this bus.</div>)}
+        ) : <div className="detail-empty" role="status">{fallbackFailed ? "MBTA arrival estimates are temporarily unavailable."
+          : paused ? "Arrival updates are paused."
+          : tripId && fallback === null ? "Loading MBTA arrival estimates…" : "No upcoming arrivals reported for this bus."}</div>}
       </div>
     </>
   );
@@ -561,7 +594,8 @@ export function TransitExplorer() {
               </div>
               <div id="detail-panel-content">
                 {activeVehicle ? (
-                  <VehicleDetails vehicle={activeVehicle} stops={stops} arrivals={upcoming} now={currentTime} following={following}
+                  <VehicleDetails key={JSON.stringify([activeVehicle.routeId, activeVehicle.tripId, activeVehicle.id])}
+                    vehicle={activeVehicle} stops={stops} arrivals={upcoming} now={currentTime} following={following} paused={paused}
                     onFollow={() => setFollowing(!following)} onSelectStop={selectStop}
                     route={routeById.get(activeVehicle.routeId)}
                     onOpenRoute={overview && routeById.has(activeVehicle.routeId) ? () => changeRoute(activeVehicle.routeId) : undefined} />

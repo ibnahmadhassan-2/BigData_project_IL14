@@ -19,8 +19,8 @@ type ArrivalRow = {
   trip_id: string;
   vehicle_id: string | null;
   predicted_at: Date;
-  scheduled_at: Date;
-  delay_seconds: string;
+  scheduled_at: Date | null;
+  delay_seconds: string | number | null;
 };
 
 let pool: Pool | undefined;
@@ -95,8 +95,8 @@ export async function loadPipelineSnapshot(connectionString: string, routeId: st
     id: forecast.record_id, stopId: forecast.stop_id, tripId: forecast.trip_id,
     vehicleId: forecast.vehicle_id ?? vehicleByTrip.get(forecast.trip_id) ?? null,
     direction: directionForStop(forecast.stop_id) ?? tripDirections.get(forecast.trip_id) ?? null,
-    expected: forecast.predicted_at.getTime(), scheduled: forecast.scheduled_at.getTime(),
-    delay: Number(forecast.delay_seconds),
+    expected: forecast.predicted_at.getTime(), scheduled: forecast.scheduled_at?.getTime() ?? null,
+    delay: forecast.delay_seconds === null ? null : Number(forecast.delay_seconds),
   }));
 
   return { vehicles, arrivals, arrivalsAvailable: forecasts.available, fetchedAt, source: "pipeline" };

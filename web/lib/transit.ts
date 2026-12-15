@@ -25,6 +25,7 @@ export type Vehicle = {
 export type Arrival = {
   id: string;
   stopId: string;
+  stopName?: string;
   tripId: string;
   vehicleId: string | null;
   direction: DirectionId | null;

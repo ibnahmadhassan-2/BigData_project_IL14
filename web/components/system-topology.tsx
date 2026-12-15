@@ -28,8 +28,14 @@ const connections: Connection[] = links.map(([from, to]) => {
   const a = nodeById.get(from)!;
   const b = nodeById.get(to)!;
   if (from === "refresh" && to === "postgres") {
-    return { from, to, points: [{ x: a.x + nodeWidth / 2, y: a.y }, { x: 1134, y: a.y },
-      { x: 1134, y: 37 }, { x: b.x, y: 37 }, { x: b.x, y: b.y - nodeHeight / 2 }] };
+    const right = graphWidth - 10;
+    return { from, to, points: [{ x: a.x + nodeWidth / 2, y: a.y }, { x: right, y: a.y },
+      { x: right, y: 37 }, { x: b.x, y: 37 }, { x: b.x, y: b.y - nodeHeight / 2 }] };
+  }
+  if (from === "airflow") {
+    const above = b.y > a.y;
+    return { from, to, points: [{ x: a.x + nodeWidth / 2, y: a.y }, { x: a.x + 100, y: a.y },
+      { x: a.x + 100, y: 506 }, { x: b.x, y: 506 }, { x: b.x, y: b.y + (above ? -1 : 1) * nodeHeight / 2 }] };
   }
   const vertical = a.x === b.x;
   const direction = Math.sign(vertical ? b.y - a.y : b.x - a.x);
@@ -211,17 +217,18 @@ export function SystemTopology() {
       formatTime={(at) => bostonTime.format(new Date(at)) + " ET"} />}
     <section className="monitor-panel topology-panel" aria-label="Connected pipeline components">
       <div className="monitor-panel-head">
-        <div><h2>Pipeline topology</h2><p>Select a component to see its health evidence. The dashed Airflow link represents batch orchestration.</p></div>
+        <div><h2>Pipeline topology</h2><p>Select a component to see its status. Dashed purple links show jobs Airflow schedules.</p></div>
         <GitBranch size={20} />
       </div>
       <div className="topology-scroll" tabIndex={0} aria-label="Scrollable topology diagram">
-        <div className="topology-map">
+        <div className="topology-map" style={{ aspectRatio: `${graphWidth} / ${graphHeight}` }}>
           <FlowLines health={health} selected={selected} paused={paused} />
           {graph.map((node) => {
             const Icon = icons[node.kind];
             const state = health[node.id] ?? unknown;
             return <button key={node.id} type="button" className="topology-node" data-kind={node.kind} data-status={state.status}
-              style={{ left: node.x / graphWidth * 100 + "%", top: node.y / graphHeight * 100 + "%" }}
+              style={{ left: node.x / graphWidth * 100 + "%", top: node.y / graphHeight * 100 + "%",
+                width: nodeWidth / graphWidth * 100 + "%", height: nodeHeight / graphHeight * 100 + "%" }}
               aria-pressed={selected === node.id} onClick={() => setSelected(node.id)}>
               <div><Icon size={16} /><strong>{node.title}</strong></div>
               <small>{node.subtitle}</small><TopologyStatus value={state.status} />

@@ -241,7 +241,7 @@ async function databaseEvidence(database: string | undefined) {
     "stop-producer": known("Unknown", "No direct health signal for the stop-times producer."),
     live: known("Unknown", "No recent live-query telemetry."),
     history: known("Unknown", "No recent Hudi history-query telemetry."),
-    forecast: known("Unknown", "No recent Spark MBTA Gold output has been observed."),
+    forecast: known("Unknown", "No direct health signal for the streaming MBTA stop-times query."),
     silver: known("Unknown", "No recent vehicle Silver commit has been observed."),
     gold: known("Unknown", "No direct Hudi Gold health probe."),
     refresh: known("Unknown", "No direct health signal for the reporting refresh."),
@@ -271,7 +271,7 @@ async function databaseEvidence(database: string | undefined) {
   ]);
   const [positionRows, batches, lifecycle, gold] = signals.map((result) => result.status === "fulfilled" ? result.value.rows : []);
   if (fresh((positionRows[0] as {latest?: Date})?.latest, 45)) components.producer = known("Active", "A recently ingested vehicle event has reached the serving database.");
-  if (fresh((gold[0] as {latest?: Date})?.latest, 90)) components.forecast = known("Active", "Recent live MBTA route metrics reached the serving database.");
+  if (fresh((gold[0] as {latest?: Date})?.latest, 90 * 60)) components.gold = known("Active", "Gold route metrics computed in the last 90 minutes reached PostgreSQL.");
   const eventRows = lifecycle as EventRow[];
   writes.postgres = eventRows.find((event) => event.kind === "postgres_published")?.at.toISOString() ?? null;
   writes.hudi = eventRows.find((event) => event.kind === "hudi_commit")?.at.toISOString() ?? null;
@@ -356,8 +356,13 @@ export const topologySnapshot = memoFeed<TopologySnapshot>(4000, async () => {
   return {
     checkedAt, ...spark, cluster, ...history, writes: database.writes, endpoints: topologyEndpoints(cluster),
     components: { ...database.components, mbta, kafka, "kafka-ui": kafkaUI, minio, grafana, airflow,
-      "batch-runtime": known("Unknown", "Airflow submits batch work to a separate Spark runtime. This monitor has no direct runtime or DAG run evidence."),
-      tracker: known("Online", "The tracker topology API responded.") },
+      "historical-source": known("Unknown", "Daily MBTA LAMP vehicle events and GTFS timetables supply observed arrivals and schedules."),
+      "historical-bronze": known("Unknown", "Airflow's daily job stores LAMP files and GTFS snapshots in MinIO."),
+      "batch-runtime": known("Unknown", "Airflow submits the historical Spark job that matches observed stops to GTFS. No direct job status is available."),
+      "gold-jobs": known("Unknown", "Airflow can launch the hourly aggregations, observed punctuality job, and MLlib prediction job."),
+      "forecast-silver": known("Unknown", "Spark stores the schedule, prediction, and matched stop-time tables in Hudi on MinIO."),
+      "observed-silver": known("Unknown", "Spark matches actual arrivals from LAMP to the GTFS schedule and stores the results in Hudi."),
+      tracker: known("Online", "The tracker topology API responded. Bus details can fetch arrival estimates from MBTA when the serving database has none.") },
     events: database.events,
   };
 });
