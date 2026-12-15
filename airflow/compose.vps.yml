@@ -2,22 +2,19 @@ x-vps-storage: &vps-storage
   IL14_ENVIRONMENT: vps
   MINIO_ENDPOINT: ${VPS_MINIO_ENDPOINT:?required}
   MINIO_BUCKET: ${VPS_BUCKET:?required}
+
 services:
   airflow-init:
     environment: *vps-storage
-    networks: [default, team]
   airflow-apiserver:
     environment: *vps-storage
-    networks: [default, team]
   airflow-dag-processor:
     environment: *vps-storage
-    networks: [default, team]
   airflow-scheduler:
     environment: *vps-storage
-    networks: [default, team]
+    networks: [default, minio]
   airflow-triggerer:
     environment: *vps-storage
-    networks: [default, team]
   spark-runtime:
     environment:
       IL14_ENVIRONMENT: vps
@@ -25,8 +22,30 @@ services:
       IL14_S3_ENDPOINT: ${VPS_MINIO_ENDPOINT:?required}
       IL14_GRAFANA_DB_URL: ${VPS_SERVING_DB_URL:?required}
       IL14_ALLOW_OBSERVED_REFRESH: ${VPS_ENABLE_SERVING:-false}
-    networks: [default, team]
+      IL14_STREAM_MODE: disabled
+      KAFKA_BOOTSTRAP_SERVERS: ${VPS_KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      IL14_SPARK_MASTER: ${IL14_SPARK_MASTER:?required}
+      IL14_SPARK_DRIVER_HOST: ${IL14_SPARK_DRIVER_HOST:?required}
+      IL14_SPARK_DRIVER_BIND_ADDRESS: ${IL14_SPARK_DRIVER_BIND_ADDRESS:-0.0.0.0}
+      IL14_SPARK_DRIVER_PORT: "17179"
+      IL14_SPARK_DRIVER_BLOCK_MANAGER_PORT: "17180"
+      IL14_SPARK_BLOCK_MANAGER_PORT: "17181"
+      IL14_SPARK_UI_PORT: "18083"
+      IL14_SPARK_CORES_MAX: "1"
+      # Airflow orchestrates batch jobs only; the continuous Spark services own Silver.
+    networks: [default, kafka-local, minio, serving]
+    ports:
+      - "${IL14_SPARK_DRIVER_HOST:?required}:17179:17179"
+      - "${IL14_SPARK_DRIVER_HOST:?required}:17180:17180"
+      - "${IL14_SPARK_DRIVER_HOST:?required}:18083:18083"
+
 networks:
-  team:
+  kafka-local:
     external: true
-    name: ${VPS_TEAM_NETWORK:?required}
+    name: ${VPS_KAFKA_NETWORK:?required}
+  minio:
+    external: true
+    name: ${VPS_MINIO_NETWORK:?required}
+  serving:
+    external: true
+    name: ${VPS_SERVING_NETWORK:?required}
