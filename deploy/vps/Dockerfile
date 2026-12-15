@@ -14,19 +14,19 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 SPARK_LOCAL_IP=127.0.0.1 \
 RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-headless curl \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir "pyspark==3.5.9" "jsonschema[format]>=4.23,<5" "psycopg2-binary>=2.9,<3"
+COPY deploy/vps/spark-jars.sha256 /tmp/spark-jars.sha256
 RUN set -eu; spark_jars=$(python -c 'from pathlib import Path; import pyspark; print(Path(pyspark.__file__).parent / "jars")'); \
-    for artifact in \
-      org/apache/spark/spark-sql-kafka-0-10_2.12/3.5.9/spark-sql-kafka-0-10_2.12-3.5.9.jar \
-      org/apache/spark/spark-token-provider-kafka-0-10_2.12/3.5.9/spark-token-provider-kafka-0-10_2.12-3.5.9.jar \
-      org/apache/kafka/kafka-clients/3.4.1/kafka-clients-3.4.1.jar \
-      org/postgresql/postgresql/42.7.10/postgresql-42.7.10.jar \
-      org/apache/commons/commons-pool2/2.11.1/commons-pool2-2.11.1.jar \
-      org/apache/hudi/hudi-spark3.5-bundle_2.12/1.1.1/hudi-spark3.5-bundle_2.12-1.1.1.jar \
-      org/apache/hadoop/hadoop-aws/3.3.4/hadoop-aws-3.3.4.jar \
-      com/amazonaws/aws-java-sdk-bundle/1.12.262/aws-java-sdk-bundle-1.12.262.jar; \
-    do curl -fsSL --retry 8 --retry-all-errors --retry-delay 10 --retry-max-time 180 \
-       "https://repo.maven.apache.org/maven2/$artifact" \
-       -o "$spark_jars/${artifact##*/}"; done
+    while read -r checksum artifact; do \
+        jar="$spark_jars/${artifact##*/}"; \
+        if ! curl -fsSL --connect-timeout 15 "https://repo.maven.apache.org/maven2/$artifact" -o "$jar.part"; then \
+            echo "Maven Central download failed for ${artifact##*/}; trying the mirror"; \
+            curl -fsSL --connect-timeout 15 --retry 3 \
+                "https://maven-central.storage-download.googleapis.com/maven2/$artifact" -o "$jar.part"; \
+        fi; \
+        printf '%s  %s\n' "$checksum" "$jar.part" | sha256sum --check; \
+        mv "$jar.part" "$jar"; \
+    done < /tmp/spark-jars.sha256; \
+    rm /tmp/spark-jars.sha256
 COPY contracts contracts
 COPY spark spark
 COPY grafana/refresh_serving.py grafana/serving.py grafana/

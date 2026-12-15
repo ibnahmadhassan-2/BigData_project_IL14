@@ -15,5 +15,6 @@
 !deploy/
 !deploy/vps/
 !deploy/vps/refresh.sh
+!deploy/vps/spark-jars.sha256
 **/__pycache__/
 **/*.pyc
