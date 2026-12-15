@@ -34,6 +34,16 @@ def storage_root(local_root):
 
 def session(name, root, *, master="local[1]", scheduler_mode="FIFO", driver_host="127.0.0.1",
             driver_bind_address="127.0.0.1", standalone_cores=2):
+    # Airflow batch jobs use the same session helper. In production, opt into
+    # the Spark standalone HA cluster through the runtime environment.
+    if master == "local[1]":
+        master = os.environ.get("IL14_SPARK_MASTER", "").strip() or master
+    if master.startswith("spark://"):
+        driver_host = os.environ.get("IL14_SPARK_DRIVER_HOST", driver_host)
+        driver_bind_address = os.environ.get(
+            "IL14_SPARK_DRIVER_BIND_ADDRESS", driver_bind_address
+        )
+
     python_exe = sys.executable.replace("\\", "/")
     hadoop_dir = hadoop_default.replace("\\", "/")
     builder = (
@@ -50,14 +60,31 @@ def session(name, root, *, master="local[1]", scheduler_mode="FIFO", driver_host
         .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
     )
     if master.startswith("spark://"):
+        driver_port = int(os.environ.get("IL14_SPARK_DRIVER_PORT", "17079"))
+        driver_block_manager_port = int(
+            os.environ.get("IL14_SPARK_DRIVER_BLOCK_MANAGER_PORT", "17080")
+        )
+        block_manager_port = int(os.environ.get("IL14_SPARK_BLOCK_MANAGER_PORT", "17081"))
+        ui_port = int(os.environ.get("IL14_SPARK_UI_PORT", "18082"))
+        cores_max = int(os.environ.get("IL14_SPARK_CORES_MAX", str(standalone_cores)))
+        for env_name, port in (
+            ("IL14_SPARK_DRIVER_PORT", driver_port),
+            ("IL14_SPARK_DRIVER_BLOCK_MANAGER_PORT", driver_block_manager_port),
+            ("IL14_SPARK_BLOCK_MANAGER_PORT", block_manager_port),
+            ("IL14_SPARK_UI_PORT", ui_port),
+        ):
+            if not 1 <= port <= 65535:
+                raise ValueError(f"{env_name} must be between 1 and 65535")
+        if cores_max < 1:
+            raise ValueError("IL14_SPARK_CORES_MAX must be positive")
         builder = (
-            builder.config("spark.driver.port", "17079")
-            .config("spark.driver.blockManager.port", "17080")
-            .config("spark.blockManager.port", "17081")
+            builder.config("spark.driver.port", str(driver_port))
+            .config("spark.driver.blockManager.port", str(driver_block_manager_port))
+            .config("spark.blockManager.port", str(block_manager_port))
             .config("spark.ui.enabled", "true")
-            .config("spark.ui.port", "18082")
+            .config("spark.ui.port", str(ui_port))
             .config("spark.port.maxRetries", "0")
-            .config("spark.cores.max", standalone_cores)
+            .config("spark.cores.max", str(cores_max))
             .config("spark.executor.cores", "1")
             .config("spark.executor.memory", "1g")
         )

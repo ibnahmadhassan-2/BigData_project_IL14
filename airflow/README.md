@@ -8,10 +8,13 @@ ci-dessous conserve la compatibilité avec le poste existant sur le port 8080.
 Consulter [les résultats du laboratoire](VALIDATION_LAB.md) pour les tests du scheduler.
 Ne jamais connecter les deux environnements au même bucket en écriture.
 
-Les quatre DAGs métier sont livrés en pause. Airflow 3.1 utilise LocalExecutor et un
-conteneur Spark local, accessible par socket Unix dans le labo et par SSH interne
-uniquement dans la variante historique. Aucun VPS
-n'est nécessaire. Le scheduler peut exécuter un run de chaque DAG à la fois.
+Les quatre DAGs métier sont livrés en pause. Airflow 3.1 utilise LocalExecutor.
+Dans le laboratoire, le runtime Spark exécute localement les traitements et est
+accessible par socket Unix. Sur le VPS, les tâches SSH lancent les modules Spark
+existants depuis `spark-runtime`; ce runtime soumet les traitements batch au
+cluster standalone HA grâce à `IL14_SPARK_MASTER`. Le driver annonce l'IP Tailscale
+du VPS sur des ports dédiés et chaque batch est limité à un cœur. Le scheduler
+peut exécuter un run de chaque DAG à la fois.
 Le rattrapage automatique est désactivé, y compris pour l'historique. Rejouer les
 journées manquantes explicitement.
 
@@ -21,6 +24,11 @@ journées manquantes explicitement.
 | il14_silver | Chaque minute UTC | Positions puis horaires et prédictions MBTA dans Hudi, en mode available-now |
 | il14_hourly | Minute 10 UTC | Les 24 heures UTC closes avant l'échéance, contrôle Gold puis refresh commun |
 | il14_ml | 02 h UTC | Au moins 5 jours de service, entraînement MLlib, contrôle MAE, prédictions et publication |
+
+En production, `compose.vps.yml` désactive l'exécution des streams Airflow.
+Les services Spark continus restent propriétaires des tables Silver; laisser
+`il14_silver` en pause. Les ports driver du runtime batch (17179, 17180 et 18083)
+sont séparés de ceux du stream live (17079, 17080 et 18082).
 
 ## Exécution des quatre DAGs
 
