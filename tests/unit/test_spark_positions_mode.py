@@ -21,16 +21,16 @@ class PositionsModeTest(unittest.TestCase):
             stream.main()
         return spark, session, history, live
 
-    def test_live_only_uses_one_standalone_executor_core(self):
+    def test_live_only_uses_two_standalone_executor_cores(self):
         _, session, history, live = self.run_application(["--positions-mode", "live"], standalone=True)
-        self.assertEqual(session.call_args.kwargs["standalone_cores"], 1)
-        self.assertEqual(session.call_args.args[0], "IL14 Silver positions")
+        self.assertEqual(session.call_args.kwargs["standalone_cores"], 2)
+        self.assertEqual(session.call_args.args[0], "IL14 Live positions PostgreSQL")
         history.assert_not_called()
         live.assert_called_once()
 
     def test_history_only_runs_locally_without_a_postgres_query(self):
         _, session, history, live = self.run_application(["--positions-mode", "history"])
-        self.assertEqual(session.call_args.args[0], "IL14 GPS history")
+        self.assertEqual(session.call_args.args[0], "IL14 Silver positions Hudi history")
         self.assertNotIn("master", session.call_args.kwargs)
         history.assert_called_once()
         live.assert_not_called()
