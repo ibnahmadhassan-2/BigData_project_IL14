@@ -24,18 +24,7 @@ def main(stage, *args):
         stage = stage.removeprefix("kafka-")
     check_storage(os.environ["IL14_S3_ENDPOINT"], os.environ["IL14_BUCKET"])
     if stage == "stream":
-        if len(args) == 2 and args[1] == "fixture" and os.environ["IL14_ENVIRONMENT"] == "lab":
-            from fixture import run
-            return run(args[0])
-        if args == ("positions", "interrupt") and os.environ["IL14_BUCKET"] == "il14-kafka-test":
-            from fixture import kafka_interruption
-            return kafka_interruption()
-        source, = args
-        if os.environ.get("IL14_STREAM_MODE") != "available-now":
-            raise RuntimeError("Pause continuous queries before enabling bounded Silver")
-        if not os.environ.get("KAFKA_BOOTSTRAP_SERVERS"):
-            raise RuntimeError("Missing Kafka listener")
-        return cli("spark.stream", "--source", source, "--trigger", "available-now")
+        raise ValueError("Live Silver runs outside Airflow")
     if stage == "hourly":
         start, end = args
         return cli("spark.route_hours", "--from-hour", start, "--to-hour", end, "--stop-input", "mbta")

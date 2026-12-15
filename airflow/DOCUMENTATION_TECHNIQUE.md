@@ -8,7 +8,7 @@ Pour installer la pile, aller au [chapitre 14](#installation). Pour contrôler l
 
 IL14 suit des bus de Boston. À partir des positions et des horaires, l'équipe calcule les retards par ligne et par heure, mesure la ponctualité et évalue une prévision de retard. Airflow donne à chaque traitement une échéance, un périmètre de données et un résultat contrôlable. Les événements volumineux restent dans Kafka et MinIO. Airflow transmet des dates, chemins, identifiants de modèle et synthèses.
 
-Le classeur enseignant *Projets_BigData_ADIA_IL_ISSE (1).xlsx*, consulté localement, demande en IL!K18 le chargement quotidien des horaires théoriques et un rapport. Le Guide général (lignes 46, 48 et 66) traite des traitements batch, du réentraînement, des contrôles de qualité, de Compose et des DAGs planifiés. Le quatrième DAG répond spécifiquement à la ligne IL14. Les trois autres découlent du [contrat de B](../contracts/team/student-b/README.md).
+Le classeur enseignant *Projets_BigData_ADIA_IL_ISSE (1).xlsx*, consulté localement, demande en IL!K18 le chargement quotidien des horaires théoriques et un rapport. Le Guide général (lignes 46, 48 et 66) traite des traitements batch, du réentraînement, des contrôles de qualité, de Compose et des DAGs planifiés. Le DAG quotidien répond à la ligne IL14. La suppression du calendrier Silver et l’ajout du quotidien restent à formaliser dans le [contrat de B](../contracts/team/student-b/README.md).
 
 | Responsabilité | Interface avec l'orchestration |
 |---|---|
@@ -86,7 +86,7 @@ Le poste d'essai offrait huit processeurs logiques et environ 7,69 Gio à Docker
 
 1. Construire le runtime puis l'image Airflow. [Dockerfile.airflow](Dockerfile.airflow) installe les paquets de [requirements-airflow.txt](requirements-airflow.txt) sous contraintes Airflow, dont le provider SSH 4.1.4, boto3, requests, python-dotenv et PyArrow.
 2. Configurer le fichier privé `airflow/.env` d'après [.env.example](.env.example). Cette variante suppose les services externes locaux et les cinq fichiers SSH détaillés dans le [README](README.md). L'entrypoint installe la clé et le fichier des hôtes connus avec des droits restreints.
-3. [docker-compose.yml](docker-compose.yml) démarre PostgreSQL, applique `airflow db migrate`, crée les pools, puis lance les services. Le Triggerer gère les opérateurs différés de cette architecture. Les quatre DAGs métier utilisent des tâches synchrones.
+3. [docker-compose.yml](docker-compose.yml) démarre PostgreSQL, applique `airflow db migrate`, crée les pools, puis lance les services. Le Triggerer gère les opérateurs différés de cette architecture. Les trois DAGs métier utilisent des tâches synchrones.
 4. Le premier DAG `test_il14` enchaîne extraction, traitement et stockage via trois messages. Il contrôle le câblage. Le second, `test_spark`, lance une session Spark de test par SSH et affiche cinq valeurs. Ces démonstrations n'attestent pas la production de données métier.
 
 ```powershell
@@ -122,30 +122,29 @@ Compose crée le réseau du projet et les volumes `db`, `storage`, `socket`, `lo
 3. Le worker lance `python -m airflow_jobs` avec les arguments séparés, dans un groupe de processus dédié. [airflow_jobs.py](airflow_jobs.py) sélectionne le module ou la fonction de traitement.
 4. Le worker renvoie le code de sortie et la fin de stdout. Le client lit le marqueur `IL14_RESULT=` pour les sorties structurées. Un code non nul remonte en exception Airflow. Les détails Spark restent accessibles dans les logs du service.
 
-Le serveur traite une demande à la fois, y compris lorsque les deux pools sont sollicités. Le worker tue le groupe au-delà de 1 980 s, le client attend au plus 2 650 s et la tâche ordinaire dispose de 50 min. Les deux retries sont espacés de deux minutes, sauf positions (30 s) et attente LAMP (24 retries à une heure, timeout de trois minutes). Le callback écrit `IL14_FAILURE` avec le DAG, la tâche et le run. Aucun destinataire externe n'est configuré.
+Le serveur traite une demande à la fois, y compris lorsque les deux pools sont sollicités. Le worker tue le groupe au-delà de 1 980 s, le client attend au plus 2 650 s et la tâche ordinaire dispose de 50 min. Les deux retries sont espacés de deux minutes, sauf attente LAMP (24 retries à une heure, timeout de trois minutes). Le callback écrit `IL14_FAILURE` avec le DAG, la tâche et le run. Aucun destinataire externe n'est configuré.
 
-Les quatre DAGs ont `catchup=False`, `max_active_runs=1` et démarrent suspendus. Les limites internes ne couvrent pas un writer démarré séparément. Avant tout basculement vers un stream continu, suspendre Silver, attendre les tâches en cours et conserver les checkpoints. Le garde-fou refuse les jobs bornés si `IL14_STREAM_MODE` n'est pas `available-now`.
+Les trois DAGs ont `catchup=False`, `max_active_runs=1` et démarrent suspendus. Les pools et le verrou du worker ne protègent pas les processus externes.
 
-## 6. Les quatre DAGs métier
+## 6. Trois DAGs et un service indépendant
 
-Les trois premiers se trouvent dans [il14_workflows.py](dags/il14_workflows.py). Le dernier dispose de son [propre fichier](dags/il14_daily_historical.py). Les commandes ci-dessous décrivent les appels effectués par l'adaptateur dans le conteneur, à ne pas dupliquer pendant un run.
+Les DAGs horaire et ML résident dans [il14_workflows.py](dags/il14_workflows.py).
+Le quotidien a son [propre fichier](dags/il14_daily_historical.py).
 
-### 6.1 il14_silver
+### 6.1 Silver hors Airflow
 
-```mermaid
-flowchart LR
-  P[positions] --> M[mbta]
-  M -. si activé .-> S[stops]
-```
+L’ancien DAG minute utilisait AvailableNow. Spark traitait les offsets disponibles
+au démarrage puis terminait la requête. Le mode `--trigger continuous` de C
+emploie `processingTime="10 seconds"` et attend la fin de la requête. Il s’agit
+de micro-lots successifs. Le retard peut augmenter si un lot dure plus de dix
+secondes. Le paramètre historique IL14_STREAM_MODE du Compose ne lance aucun service.
+L’adaptateur refuse désormais les anciennes commandes stream.
 
-Toutes les minutes UTC (`* * * * *`), Spark traite les positions puis la paire horaires/prédictions. Le paramètre `input_mode` vaut `kafka` par défaut. Le mode séparé autorise aussi `fixture`. Le flux `stops` demande `IL14_ENABLE_STOPS=true`, un topic supplémentaire et une référence GTFS adaptée. Il est désactivé dans la recette Kafka à trois topics.
-
-```bash
-python -m spark.stream --source positions --trigger available-now
-python -m spark.stream --source mbta --trigger available-now
-```
-
-Chaque source lit jusqu'à sa borne disponible, écrit les tables Silver et reprend depuis son checkpoint. En cas de retraitement d'un lot, les upserts absorbent les clés déjà présentes. Le run automatique du 13 décembre à 14 h 59 UTC a réussi. La cadence de lancement ne garantit pas un calcul inférieur à une minute.
+Positions lit positions_vehicules. MBTA rapproche horaires_theoriques et
+predictions_arrets. Le flux optionnel stops lit stop_events_v1 et exige
+IL14_GTFS_URI ainsi que son checkpoint checkpoints/silver/stop_delays_v1.
+Un seul writer par table et par checkpoint. Le [guide](GUIDE_LOCAL.md#silver-continu)
+détaille la bascule et les vérifications.
 
 ### 6.2 il14_hourly
 
@@ -156,7 +155,7 @@ flowchart LR
   V -->|fenêtre vide| S[Publication ignorée]
 ```
 
-Cron `10 * * * *` UTC. Même choix de source que Silver. La borne haute exclue est la date logique UTC arrondie à l'heure inférieure. La borne basse incluse se situe 24 heures avant. Un retry conserve les bornes. Exemple de l'échéance du 22 novembre à 01 h 10 UTC :
+Cron `10 * * * *` UTC. Le mode kafka est le défaut du laboratoire. La borne haute exclue est la date logique UTC arrondie à l'heure inférieure. La borne basse incluse se situe 24 heures avant. Un retry conserve les bornes. Une correction tardive entre les deux lectures Hudi peut invalider la comparaison. Rejouer alors agrégation et vérification ensemble. Exemple de l'échéance du 22 novembre à 01 h 10 UTC :
 
 ```bash
 python -m spark.route_hours --from-hour 2026-11-21T01:00:00Z --to-hour 2026-11-22T01:00:00Z --stop-input mbta
@@ -262,7 +261,7 @@ Le simulateur utilise la ligne 1, la graine 14 et quatre jours à 5 160 événem
 
 [datasource.yml](local/datasource.yml) provisionne `il14-postgres` sur `db:5432/il14`, rôle `il14_reader`. La copie locale, UID `il14-local`, ajoute un sélecteur de version au [dashboard collectif](../grafana/dashboards/il14.json). La lecture anonyme est réservée à la boucle locale. Les tuiles de carte peuvent demander un accès réseau.
 
-Les trois tâches de publication utilisent le pool commun à un slot puis [il14_reporting.refresh](il14_reporting.py). Le job horaire contrôle les sources avant d'appeler le [refresh de D](../grafana/refresh_serving.py). L'historique limite la transaction à la ligne et au jour. Le ML local remplace seulement les lignes de la version demandée dans les relations de prédiction et d'évaluation. Les 1 794 prédictions observées et 5 256 simulées coexistent.
+Les trois tâches de publication utilisent le pool commun à un slot puis [il14_reporting.refresh](il14_reporting.py). Dans le laboratoire séparé, le job horaire valide et publie en transaction les heures et les dernières positions du bucket Kafka sans remplacer les relations ML et historiques. Ailleurs, le job horaire contrôle les sources avant d'appeler le [refresh de D](../grafana/refresh_serving.py). L'historique limite la transaction à la ligne et au jour. Le ML local remplace seulement les lignes de la version demandée dans les relations de prédiction et d'évaluation. Les 1 794 prédictions observées et 5 256 simulées coexistent.
 
 La recette de novembre a affiché à Boston un marqueur, 9 270 passages, 106 s de retard moyen et 45,3 % de ponctualité. Sélectionner les dates voulues pour comparer les périodes. Le panneau de fraîcheur signale ALERT sur une position périmée et NO DATA pour une source d'estimations absente. Les alertes visuelles et le callback Airflow n'impliquent aucun envoi de notification.
 
@@ -302,7 +301,7 @@ airflow/
 | Dockerfile.spark, Dockerfile.spark-ssh, spark-entrypoint.sh | Image de calcul commune, extension SSH et initialisation des clés de la variante historique. Les trois .dockerignore réduisent les contextes de build. |
 | docker-compose.yml, compose.serving.local.yml, compose.vps.yml | Première architecture, reconnexion à un volume PostgreSQL existant et surcharge de déploiement optionnelle. Aucun VPS requis ni utilisé. |
 | compose.local.yml, compose.broker.yml, compose.repro.yml | Pile autonome, Kafka privé, puis isolation des ports et images du test de reproduction. |
-| dags/ | Les deux démonstrations, les quatre DAGs métier et il14_lib pour le calendrier, les callbacks et le transport. |
+| dags/ | Les deux démonstrations, les trois DAGs métier et il14_lib pour le calendrier, les callbacks et le transport. |
 | airflow_jobs.py, il14_reporting.py | Routage vers Spark et MLlib, vérification Gold, calcul des indicateurs et transactions applicatives. |
 | local/boot.sh, init.sh, worker.py, targets.py, datasource.yml | Démarrage Airflow, bases et droits, exécution série, contrôle des destinations et datasource. |
 | local/prepare.py, load_data.py, seed.py | Création des réglages et du dashboard, transfert privé des paramètres puis copie facultative des anciennes archives via boto3. |
@@ -317,9 +316,11 @@ airflow/
 Deux dépendances de B sont livrées sans modification de leur contenu métier. [historical_pipeline.py](../scripts/bronze/historical_pipeline.py) dépend de PyArrow et des clients communs montés dans Airflow. [historical_targets.py](../scripts/common/historical_targets.py) est copié par le Dockerfile Spark et protège les destinations historiques. Les images doivent être construites depuis la racine appropriée définie par Compose.
 
 <a id="recette"></a>
-## 12. Tests et validation finale
+## 12. Archives de validation avant le retrait du DAG minute
 
-Les commandes ci-dessous servent à retrouver ou reproduire les contrôles. Les résultats historiques proviennent de [la première pile](VALIDATION_LOCALE.md) et du [laboratoire](VALIDATION_LAB.md). Les copies `@once`, les mocks et les sondes de calendrier ont une portée limitée. Les tâches avec écriture exigent un environnement d'essai et l'absence d'autre writer. Les dates d'un run déjà enregistré doivent être adaptées lors d'un nouveau test.
+Ces mesures concernent l’ancienne architecture et ne prouvent pas le fonctionnement continu.
+
+Les commandes ci-dessous identifient les essais de décembre. Pour un nouveau démarrage, utiliser le chapitre 14. Les résultats historiques proviennent de [la première pile](VALIDATION_LOCALE.md) et du [laboratoire](VALIDATION_LAB.md). Les copies `@once`, les mocks et les sondes de calendrier ont une portée limitée. Les tâches avec écriture exigent un environnement d'essai et l'absence d'autre writer. Les dates d'un run déjà enregistré doivent être adaptées lors d'un nouveau test.
 
 ### 12.1 Registre des essais
 
@@ -330,9 +331,9 @@ Les commandes ci-dessous servent à retrouver ou reproduire les contrôles. Les 
 | `Get-Content -Raw airflow/tests/check_runtime.py \| docker exec -i il14-airflow-spark-runtime-1 python -B -` | Arguments CLI et refus du mode continu | OK avec mocks. Sur le Spark du labo, assertion finale incompatible avec le nom db |
 | `Get-Content -Raw airflow/tests/lab_contracts.py \| docker exec -i il14-lab-orchestrator-1 python -B -` | Horaires, été/hiver, routage, retries et timeout | LAB CONTRACTS OK, 2/4/6/7 tâches |
 | `docker exec il14-lab-orchestrator-1 airflow dags list-import-errors` | Aucune erreur | No data found, confirmé dans import_error |
-| `python -B airflow/local/rehearse.py silver` puis `hourly` sur fixtures du guide | Relire les fichiers et reprendre après panne | once_silver et once_hourly réussis, lots positions 0 et 1 |
-| `python -B airflow/local/kafka_seed.py --publish` puis `python -B airflow/local/rehearse.py kafka_silver` | Trois messages consommés, panne après écriture, retry | Deux tentatives positions, succès MBTA, checkpoints dans il14-kafka-test |
-| `python -B airflow/local/kafka_seed.py --publish --position-only` puis Silver manuel du chapitre 14 | Avancer sans doubler la clé | Borne 1 → 2, une position après trois commits |
+| Ancienne copie Silver sur fichiers | Relire les fichiers et reprendre après panne | once_silver et once_hourly réussis, lots positions 0 et 1 |
+| Ancienne copie Silver sur Kafka | Trois messages consommés, panne après écriture, retry | Deux tentatives positions, succès MBTA, checkpoints dans il14-kafka-test |
+| `python -B airflow/local/kafka_seed.py --publish --position-only` puis ancien rejeu borné | Avancer sans doubler la clé | Borne 1 → 2, une position après trois commits |
 | `python -B airflow/local/rehearse.py kafka_hourly` puis Gold manuel | Comparaison Silver et publication idempotente | Deux commits, une clé, ligne 66 à 19 h UTC le 21 novembre |
 | `docker exec il14-lab-spark-1 python -B /app/local/hudi_check.py --kafka` | Snapshot, incrément et unicité métier | Code 0, probe_0b5d5533d6. Sonde précédente probe_583d54837a relue après redémarrage |
 | `python -B airflow/local/rehearse.py daily` et `ml` | Exécution automatique des copies bornées | once_daily et once_ml réussis sur les entrées de novembre lors de la première campagne. Depuis, le ML planifié local exige la variable simulateur |
@@ -454,15 +455,16 @@ Le producteur vérifie le nom et le réseau de il14-lab. Il refusera à juste ti
 
 ### 14.3 Exécuter manuellement
 
+Pour Gold, suivre d’abord le [guide du continu](GUIDE_LOCAL.md#silver-continu) et vérifier les commits Silver.
+
 Exécuter les commandes une à une, uniquement sur des données de test. Les exemples CLI utilisent des dates logiques distinctes par DAG. Si l'une existe déjà, choisir une date comparable dans la même fenêtre. Le téléchargement initial LAMP et GTFS exige Internet.
 
 ```powershell
-docker @lab exec -T orchestrator airflow dags test il14_silver 2026-11-21T18:01:00Z
 docker @lab exec -T orchestrator airflow dags test il14_hourly 2026-11-22T01:10:00Z
 docker @lab exec -T orchestrator airflow dags test il14_daily_historical 2026-12-12T17:01:00Z
 ```
 
-Pour reproduire le ML, disposer du [ZIP GTFS](https://cdn.mbta.com/MBTA_GTFS.zip) dont le SHA-256 est consigné dans [VALIDATION_LAB.md](VALIDATION_LAB.md). L'URL courante change. Placer si nécessaire la copie archivée dans `airflow/.validation/sim13/MBTA_GTFS.zip`. Le script attend également l'objet Git 9fa6e81 contenant le générateur. Vérifier sa présence avant la préparation. Si le ZIP ou le générateur manque, demander à A le snapshot signé par son empreinte, le run, la graine, la ligne et les cinq dates ou la livraison Silver correspondante. Ne pas réutiliser cet identifiant pour une autre entrée.
+Ne pas exécuter sim_silver.py en présence d’un writer stops sur la même table. Pour reproduire le ML, disposer du [ZIP GTFS](https://cdn.mbta.com/MBTA_GTFS.zip) dont le SHA-256 est consigné dans [VALIDATION_LAB.md](VALIDATION_LAB.md). L'URL courante change. Placer si nécessaire la copie archivée dans `airflow/.validation/sim13/MBTA_GTFS.zip`. Le script attend également l'objet Git 9fa6e81 contenant le générateur. Vérifier sa présence avant la préparation. Si le ZIP ou le générateur manque, demander à A le snapshot signé par son empreinte, le run, la graine, la ligne et les cinq dates ou la livraison Silver correspondante. Ne pas réutiliser cet identifiant pour une autre entrée.
 
 ```powershell
 git cat-file -e 9fa6e81:simulator/replay.py
@@ -481,7 +483,7 @@ Activer un seul DAG à la fois lors d'une démonstration. Choisir son nom dans l
 
 ```powershell
 docker @lab exec -T orchestrator airflow variables set il14_sim_dataset sim:il14-dec07-11
-$dag = 'il14_ml'  # ou il14_silver, il14_hourly, il14_daily_historical
+$dag = 'il14_ml'  # ou il14_hourly, il14_daily_historical
 docker @lab exec -T orchestrator airflow dags unpause $dag
 docker @lab exec -T orchestrator airflow dags list-runs $dag
 docker @lab logs --tail 60 spark
@@ -501,7 +503,7 @@ docker @lab start
 
 ## 15. Conclusion et perspectives
 
-B a relié les objectifs pédagogiques à quatre DAGs contrôlables. Le laboratoire mesure les sorties des jobs, la persistance, le comportement en échec et la restitution. Il permet de rejouer une journée historique, d'inspecter les commits et de comparer un modèle à sa baseline.
+B a relié les objectifs pédagogiques à trois DAGs contrôlables. Le laboratoire mesure les sorties des jobs, la persistance, le comportement en échec et la restitution. Il permet de rejouer une journée historique, d'inspecter les commits et de comparer un modèle à sa baseline.
 
 La recette couvre des données bornées sur un hôte local. La reproduction depuis une branche GitHub publiée doit être distinguée de la preuve initiale sur copie locale. Une reconstruction sans cache, un contrôle de longue durée aux heures prévues et une panne complète de l'hôte restent des essais utiles.
 

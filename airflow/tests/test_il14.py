@@ -1,8 +1,11 @@
 """Pure offline checks. Run python -B -m unittest discover -s airflow/tests."""
+import runpy
 import sys
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 AIRFLOW = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(AIRFLOW), str(AIRFLOW / "dags")]
@@ -12,6 +15,32 @@ from il14_reporting import check_metrics, report
 
 
 class OrchestrationTests(unittest.TestCase):
+    def test_rehearsals(self):
+        # Keep generated @once DAGs outside the scheduler's mounted folder.
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / ".validation/dags"
+            target.mkdir(parents=True)
+            (root / "dags").mkdir()
+            (root / "local").mkdir()
+            (root / ".env.local").touch()
+            for name in ("local/rehearse.py", "dags/il14_daily_historical.py", "dags/il14_workflows.py"):
+                (root / name).write_bytes((AIRFLOW / name).read_bytes())
+            script = str(root / "local/rehearse.py")
+            for name in ("silver", "kafka_silver"):
+                with patch.object(sys, "argv", [script, name]), self.assertRaisesRegex(ValueError, "Unknown"):
+                    runpy.run_path(script)
+            self.assertFalse(list(target.iterdir()))
+            for name, task in (("hourly", "verify_gold"), ("kafka_hourly", "verify_gold"),
+                               ("ml", "check_dataset"), ("daily", "daily_report")):
+                with patch.object(sys, "argv", [script, name]):
+                    runpy.run_path(script)
+                source = (target / f"once_{name}.py").read_text(encoding="utf8")
+                compile(source, name, "exec")
+                self.assertIn(f'dag_id="once_{name}"', source)
+                self.assertIn(f"def {task}(", source)
+                self.assertNotIn("def stream(", source)
+
     def test_utc_boundary(self):
         stamp = datetime(2026, 12, 31, 19, 10, tzinfo=timezone(timedelta(hours=-5)))
         self.assertEqual(closed_hours(stamp), ["2026-12-31T00:00:00Z", "2027-01-01T00:00:00Z"])
