@@ -139,7 +139,7 @@ export function SparkCluster({ snapshot, failed, paused, formatTime }: {
     ...applications.flatMap((application): DiagramEdge[] => {
       const matchingDriver = application.id === "positions-app" ? liveDriver : historyDriver;
       const driver = driverNodes.find((node) => node.id === matchingDriver?.id);
-      return driver ? [{ from: driver, to: application, kind: "execution",
+      return driver && matchingDriver ? [{ from: driver, to: application, kind: "execution",
         engaged: driver.status === "Online" && matchingDriver.applicationIds.includes(application.subtitle) }] : [];
     }),
     ...sinks.map((to, index): DiagramEdge => {
