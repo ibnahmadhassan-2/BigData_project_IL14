@@ -186,15 +186,19 @@ def main():
     spark_options = {"master": "local[2]", "scheduler_mode": "FAIR"} if mode == "both" else {}
     standalone = os.environ.get("IL14_SPARK_MASTER", "").strip()
     if standalone:
-        if not standalone.startswith("spark://") or not live:
-            parser.error("IL14_SPARK_MASTER requires a spark:// Master URL and a live positions query")
+        if not standalone.startswith("spark://"):
+            parser.error("IL14_SPARK_MASTER must be a spark:// Master URL")
         spark_options.update(
             master=standalone,
-            standalone_cores=1 if mode == "live" else 2,
+            standalone_cores=2,
             driver_host=required_env("IL14_SPARK_DRIVER_HOST"),
             driver_bind_address=os.environ.get("IL14_SPARK_DRIVER_BIND_ADDRESS", "0.0.0.0"),
         )
-    application = "IL14 GPS history" if args.positions_mode == "history" else f"IL14 Silver {args.source}"
+    application = ({
+        "history": "IL14 Silver positions Hudi history",
+        "live": "IL14 Live positions PostgreSQL",
+        "both": "IL14 Silver positions",
+    }[mode] if args.source == "positions" else f"IL14 Silver {args.source}")
     spark = session(application, root, **spark_options)
     spark.sparkContext.setLogLevel("WARN")
     if standalone:

@@ -148,6 +148,7 @@ Use the following optional server-only settings for direct health probes.
 | `TRACKER_TOPOLOGY_SPARK_MASTERS` | Comma-separated Spark Standalone UI origins, optionally named as `VPS=http://spark-vps:8080/,Azure=http://spark-azure:8080/` |
 | `TRACKER_TOPOLOGY_SPARK_WORKERS` | Comma-separated Worker UI origins. Use the same hostnames or IPs Spark reports in the Master UI. |
 | `TRACKER_TOPOLOGY_SPARK_DRIVER` | Live positions driver's UI origin, checked at `/api/v1/applications` |
+| `TRACKER_TOPOLOGY_SPARK_HISTORY_DRIVER` | Hudi history driver's UI origin, checked at `/api/v1/applications` |
 | `TRACKER_TOPOLOGY_ZOOKEEPER` | Private `host:port` of the ZooKeeper client listener, checked with read-only `srvr` |
 
 For the current VPS and Azure cluster, add this to `.env.local` for local
@@ -157,6 +158,7 @@ development or to the deployment's Compose environment file:
 TRACKER_TOPOLOGY_SPARK_MASTERS=VPS=http://192.0.2.10:18080/,Azure=http://192.0.2.20:18080/
 TRACKER_TOPOLOGY_SPARK_WORKERS=VPS=http://192.0.2.10:18081/,Azure=http://192.0.2.20:18081/
 TRACKER_TOPOLOGY_SPARK_DRIVER=http://192.0.2.10:18082/
+TRACKER_TOPOLOGY_SPARK_HISTORY_DRIVER=http://192.0.2.10:18084/
 TRACKER_TOPOLOGY_ZOOKEEPER=192.0.2.10:2181
 TRACKER_TOPOLOGY_MINIO_CONSOLE=http://192.0.2.10:9001/
 ```

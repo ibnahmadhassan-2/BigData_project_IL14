@@ -97,15 +97,21 @@ Use fresh topics and a new state directory for a new fixture run. Publish the fi
 - Shared deployment omits `--local-root` and sets `IL14_BUCKET`, `IL14_S3_ENDPOINT`, `AWS_ACCESS_KEY_ID`, and `AWS_SECRET_ACCESS_KEY`. Provide the exact GTFS snapshot URI to the stop stream. Make the Python modules and dependencies available to all Spark workers and the contract files available to the driver.
 - For the hourly job, use UTC hour boundaries. The start is inclusive and the end is exclusive. In Airflow, use B's agreed hourly window. [Student C contract](../contracts/team/student-c/README.md)
 
-Use `--publish-positions` with `--source positions` to launch a second Spark
-query from the same Kafka topic. It validates each position and upserts the
+Use `--positions-mode live` with `--source positions` to run the PostgreSQL
+publisher as its own Spark application. It validates positions and upserts the
 latest GPS report per vehicle to PostgreSQL. It owns its PostgreSQL table,
 runs on a three-second trigger in continuous mode, and checkpoints separately
-from Hudi at `checkpoints/silver/vehicle_positions_postgres_v1`. An empty
-continuous checkpoint begins at the latest Kafka offsets. `available-now`
-starts at the earliest offsets when using a fresh checkpoint. Both queries
-share one Spark process, so a failed query may restart that process under
-the deployment's restart policy.
+from Hudi at `checkpoints/silver/vehicle_positions_postgres_v1`. The
+`--positions-mode history` application owns the Hudi query and its existing
+checkpoint. On the production HA cluster, each application is capped at two
+executor cores, with one core per executor. Executor BlockManager ports are
+dynamic so multiple executors can share a Worker. Spark Standalone allocates
+available Worker slots; the per-application limits do not pin applications
+to specific hosts. An empty continuous checkpoint begins at the latest Kafka
+offsets; `available-now` starts at the earliest offsets with a fresh checkpoint.
+The legacy `--publish-positions` flag still launches both queries in one
+application for compatibility, but the production position split uses two
+independent applications.
 
 ## Live MBTA input from Student A
 

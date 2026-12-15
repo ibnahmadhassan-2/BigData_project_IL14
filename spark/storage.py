@@ -64,7 +64,9 @@ def session(name, root, *, master="local[1]", scheduler_mode="FIFO", driver_host
         driver_block_manager_port = int(
             os.environ.get("IL14_SPARK_DRIVER_BLOCK_MANAGER_PORT", "17080")
         )
-        block_manager_port = int(os.environ.get("IL14_SPARK_BLOCK_MANAGER_PORT", "17081"))
+        # Executors from separate applications can share a Worker host. Give
+        # each executor an ephemeral BlockManager port to avoid port conflicts.
+        block_manager_port = int(os.environ.get("IL14_SPARK_BLOCK_MANAGER_PORT", "0"))
         ui_port = int(os.environ.get("IL14_SPARK_UI_PORT", "18082"))
         cores_max = int(os.environ.get("IL14_SPARK_CORES_MAX", str(standalone_cores)))
         for env_name, port in (
@@ -73,8 +75,9 @@ def session(name, root, *, master="local[1]", scheduler_mode="FIFO", driver_host
             ("IL14_SPARK_BLOCK_MANAGER_PORT", block_manager_port),
             ("IL14_SPARK_UI_PORT", ui_port),
         ):
-            if not 1 <= port <= 65535:
-                raise ValueError(f"{env_name} must be between 1 and 65535")
+            minimum = 0 if env_name == "IL14_SPARK_BLOCK_MANAGER_PORT" else 1
+            if not minimum <= port <= 65535:
+                raise ValueError(f"{env_name} must be between {minimum} and 65535")
         if cores_max < 1:
             raise ValueError("IL14_SPARK_CORES_MAX must be positive")
         builder = (

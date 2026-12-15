@@ -73,6 +73,10 @@ export function topologyEndpoints(cluster: EndpointNode[] | null): Record<string
     ...webEndpoint("Spark driver UI", env.TRACKER_TOPOLOGY_SPARK_DRIVER),
     ...webEndpoint("Spark applications JSON", env.TRACKER_TOPOLOGY_SPARK_DRIVER, "/api/v1/applications"),
   ];
+  const historyDriver = [
+    ...webEndpoint("Hudi history driver UI", env.TRACKER_TOPOLOGY_SPARK_HISTORY_DRIVER),
+    ...webEndpoint("Hudi history applications JSON", env.TRACKER_TOPOLOGY_SPARK_HISTORY_DRIVER, "/api/v1/applications"),
+  ];
   const s3Origin = sparkUIOrigin(env.TRACKER_TOPOLOGY_MINIO);
   const minio = [
     ...webEndpoint("MinIO Console", env.TRACKER_TOPOLOGY_MINIO_CONSOLE),
@@ -99,7 +103,7 @@ export function topologyEndpoints(cluster: EndpointNode[] | null): Record<string
     kafka: broker,
     bronze: [...objectPath("Bronze prefix", "bronze/"), ...minio],
     live: driver,
-    history: objectPath("Hudi vehicle history table", "silver/vehicle_positions_v1"),
+    history: [...historyDriver, ...objectPath("Hudi vehicle history table", "silver/vehicle_positions_v1")],
     forecast: [...broker, ...stopTimes],
     "positions-app": driver,
     minio,
@@ -124,7 +128,7 @@ export function topologyEndpoints(cluster: EndpointNode[] | null): Record<string
   };
   for (const node of cluster ?? []) {
     if (node.role === "Driver") {
-      endpoints[node.id] = driver;
+      endpoints[node.id] = node.id === "driver-history" ? historyDriver : driver;
       continue;
     }
     if (node.role === "ZooKeeper") {
@@ -147,7 +151,8 @@ export function endpointDirectory(): EndpointGroup[] {
   const cluster: EndpointNode[] = [
     ...sparkEndpoints(env.TRACKER_TOPOLOGY_SPARK_MASTERS, "Master").map((node) => ({ ...node, role: "Master" as const, address: null })),
     ...sparkEndpoints(env.TRACKER_TOPOLOGY_SPARK_WORKERS, "Worker").map((node) => ({ ...node, role: "Worker" as const, address: null })),
-    { id: "driver", name: "Spark Driver", role: "Driver", uiAddress: sparkUIOrigin(env.TRACKER_TOPOLOGY_SPARK_DRIVER), address: null },
+    { id: "driver-live", name: "Live Spark Driver", role: "Driver", uiAddress: sparkUIOrigin(env.TRACKER_TOPOLOGY_SPARK_DRIVER), address: null },
+    { id: "driver-history", name: "Hudi History Spark Driver", role: "Driver", uiAddress: sparkUIOrigin(env.TRACKER_TOPOLOGY_SPARK_HISTORY_DRIVER), address: null },
   ];
   const zoo = tcpAddress(env.TRACKER_TOPOLOGY_ZOOKEEPER);
   cluster.push({ id: "zookeeper", name: "ZooKeeper", role: "ZooKeeper", uiAddress: null, address: zoo ? `${zoo.host}:${zoo.port}` : null });

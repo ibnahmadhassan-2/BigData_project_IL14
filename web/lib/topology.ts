@@ -30,6 +30,7 @@ export type TopologySnapshot = {
   components: Record<string, ComponentHealth>;
   cluster: ClusterNode[] | null;
   applicationId: string | null;
+  applicationIds?: { live: string | null; history: string | null };
   writes: { postgres: string | null; hudi: string | null };
   events: TopologyEvent[];
   clusterEvents: TopologyEvent[];

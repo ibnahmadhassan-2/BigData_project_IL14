@@ -28,6 +28,8 @@ jobs:
           POSTGRES_PASSWORD: ci-placeholder
           GRAFANA_DB_PASSWORD: ci-placeholder
           GRAFANA_ADMIN_PASSWORD: ci-placeholder
+          IL14_SPARK_MASTER: spark://100.77.236.48:17077,100.81.29.123:17077
+          IL14_SPARK_DRIVER_HOST: 100.77.236.48
         run: |
           docker compose --env-file deploy/vps/.env.example -f deploy/vps/compose.yaml config --quiet
           docker compose --env-file deploy/vps/.env.example -f deploy/vps/compose.yaml \

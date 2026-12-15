@@ -53,13 +53,20 @@ docker compose -f deploy/vps/compose.yaml --env-file .env.vps exec -T postgres \
    FROM il14_latest_vehicle_positions GROUP BY route_id;"
 ```
 
-On the VPS, `spark-positions` runs two queries in one Spark process with
-two local worker threads and fair scheduling. The Hudi history query keeps
-its ten-second trigger and existing checkpoint. The PostgreSQL query uses a
-three-second trigger and `checkpoints/silver/vehicle_positions_postgres_v1`.
-Both validate the Kafka records independently. The live query starts at the
-latest Kafka offsets if its checkpoint is new and resumes that checkpoint
-after a restart. A position can reach PostgreSQL before Hudi commits it.
+With `IL14_POSITIONS_SPLIT=true`, `spark-positions` and
+`spark-positions-history` are independent Spark applications on the same HA
+Standalone cluster. Each can use up to two executor cores. The Hudi history
+query keeps its ten-second trigger and existing checkpoint. The PostgreSQL
+query uses a three-second trigger and
+`checkpoints/silver/vehicle_positions_postgres_v1`. Both validate the Kafka
+records independently. Spark allocates executors across available Workers;
+the per-application core limits do not pin a job to named machines. A position
+can reach PostgreSQL before Hudi commits it.
+
+The live driver UI is on port 18082. The Hudi history driver UI is on port
+18084; Airflow's separate batch driver uses port 18083. Each streaming
+application has distinct driver RPC ports, and executor BlockManagers use
+dynamic ports so multiple executors can share a Worker.
 
 The dashboard refresh skips the position table and continues to refresh the
 hourly metrics and ML outputs. Use the following to compare the live and

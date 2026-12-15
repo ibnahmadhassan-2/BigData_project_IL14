@@ -50,7 +50,7 @@ services:
       - --webui-port
       - "18081"
       - --cores
-      - "1"
+      - ${IL14_SPARK_WORKER_CORES:-1}
       - --memory
-      - 1g
+      - ${IL14_SPARK_WORKER_MEMORY:-1g}
       - spark://${IL14_SPARK_MASTER_IP:?Set the VPS Tailscale IPv4}:17077

@@ -1,20 +1,21 @@
-# Run the live Spark position pipeline on two Workers
+# Run the live Spark position applications on the cluster
 
-The VPS runs the existing `spark-positions` driver and one Spark Standalone
-Master. One Worker runs on the VPS and another runs on Azure. Both are eligible
-to execute tasks in the **same production application**.
+The VPS runs separate live PostgreSQL and Hudi history Spark applications on
+the existing HA Standalone cluster. The VPS Worker has one core, the original
+Azure Worker has one core, and the added Azure Worker has two cores: four
+worker cores total. Each application can use up to two cores.
 
-The production driver keeps its existing Kafka topic, its separate live and
-history checkpoints in MinIO, its Hudi tables and its PostgreSQL serving
-connection. The split between the fast live query and the Hudi history query
-is unchanged. The MBTA prediction stream and batch jobs keep their current
-execution settings.
+The applications keep the existing Kafka topic, live and Hudi checkpoints,
+Hudi tables and PostgreSQL serving connection. Spark chooses from available
+Worker slots; it cannot pin live processing to the VPS plus the new Azure VM
+and Hudi to named Azure hosts. The MBTA prediction stream and batch jobs keep
+their current execution settings.
 
 ## Register the Workers first
 
-Use two x86-64 Linux hosts with Docker Compose and Tailscale access to each
-other. The published image targets Linux AMD64. Copy this directory to both
-hosts. On each machine save a private env file:
+Use three x86-64 Linux hosts with Docker Compose and Tailscale access to each
+other: the VPS and both Azure VMs. The published image targets Linux AMD64.
+Copy this directory to all three hosts. On each machine save a private env file:
 
 ```sh
 cp cluster.env.example cluster.env
@@ -23,9 +24,11 @@ sed -i "s/^IL14_SPARK_NODE_IP=.*/IL14_SPARK_NODE_IP=$(tailscale ip -4)/" cluster
 ```
 
 Set `IL14_SPARK_MASTER_IP` to the VPS Tailscale IPv4. Set the
-`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` used by the existing Spark
-service on both Workers. Use the Spark application's scoped MinIO credentials.
-Executors use them to read and write the existing Hudi tables.
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` used by the Spark services on
+all three Workers. Use the Spark application's scoped MinIO credentials. Keep
+`IL14_SPARK_WORKER_CORES=1` and `IL14_SPARK_WORKER_MEMORY=1g` on the VPS and
+original Azure VM; set them to `2` and `3g` on the added Azure VM. Executors
+use these credentials to read and write the existing Hudi tables.
 
 On the VPS:
 
@@ -39,8 +42,9 @@ On Azure:
 docker compose --env-file cluster.env up -d worker
 ```
 
-Open `http://100.77.236.48:18080/` and verify that both Workers are **Alive**.
-Use the same Spark image release on both Workers. Set
+Open `http://100.77.236.48:18080/` and verify that all three Workers are
+**Alive**, with four total cores. Use the same Spark image release on all
+Workers. Set
 `IL14_SPARK_CLUSTER_IMAGE` to a compatible published release if the Spark
 runtime, dependencies or executor-side code change.
 
@@ -56,55 +60,39 @@ IL14_SPARK_DRIVER_HOST=100.77.236.48
 IL14_SPARK_DRIVER_BIND_ADDRESS=0.0.0.0
 ```
 
-Apply the release with the existing VPS deployment tool. The ordinary Compose
-configuration reads these settings on future releases as well. If the release
-is already running, recreate **only** the existing `spark-positions` service
-from that release using the production project name, env file and image tag:
+Apply the release with `il14-deploy`. With `IL14_POSITIONS_SPLIT=true`, its
+release runner switches the live publisher and Hudi writer in a checkpoint-
+safe order and verifies both PostgreSQL and Hudi writes. Keep the two-Master
+URL and driver settings in `/root/il14-app/.env.vps`; they apply to both apps.
 
-```bash
-read -r release_sha release_dir < <(python3 -c '
-import json
-with open("/var/lib/il14-autodeploy/state.json") as f:
-    active = json.load(f)["active"]
-print(active["sha"], active["path"])
-')
-IL14_IMAGE_PREFIX=ghcr.io/ibnahmadhassan-2/bigdata_project_il14 \
-IL14_IMAGE_TAG="$release_sha" \
-docker compose -p il14-app --env-file /root/il14-app/.env.vps \
-  -f "$release_dir/deploy/vps/compose.yaml" up -d --no-deps --no-build \
-  --force-recreate spark-positions
-```
-
-Recreating this service restarts the driver and the two production queries.
-Spark resumes from their existing checkpoints. Verify fresh positions on the
-website and new Hudi batch completions before attempting a fault.
-
-The Master RPC port is 17077, and Worker RPC uses 17078. The executors
-must reach driver RPC on 17079 and the driver block manager on 17080.
-Executor block managers use 17081. The Master, Worker and driver UIs use
-18080, 18081 and 18082 respectively. The Workers and Master bind to the
-Tailscale addresses. The driver stays inside the application's Docker network
-to keep its PostgreSQL connection and publishes its RPC and UI ports on the
-VPS's Tailscale IP.
+The Master RPC port is 17077, and Worker RPC uses 17078. The executors must
+reach the live driver on ports 17079/17080 and the history driver on
+17089/17090. Executor BlockManagers use dynamic ports, allowing multiple
+executors on the same Worker. Master, Worker, live driver, Airflow batch
+driver and Hudi history UIs use ports 18080, 18081, 18082, 18083 and 18084.
+Workers and Masters bind to Tailscale addresses; both streaming drivers publish
+their RPC and UI ports on the VPS Tailscale IP.
 
 ## Demonstrate Worker loss
 
-In the driver UI at `http://100.77.236.48:18082/`, use **Executors** to confirm
-that both hosts completed tasks. While the VPS executor has an active task,
+In the live and Hudi driver UIs at `http://100.77.236.48:18082/` and
+`http://100.77.236.48:18084/`, use **Executors** to confirm tasks ran on
+multiple Worker hosts. While the VPS executor has an active task,
 stop the VPS Worker from this directory:
 
 ```sh
 docker compose --env-file cluster.env stop worker
 ```
 
-The same application should keep publishing to PostgreSQL and committing Hudi
-batches using the surviving Azure executor. Check that the application ID stays
-the same and note the gap between successful writes. Start the VPS Worker again
+The live application should keep publishing to PostgreSQL and the Hudi
+application should keep committing using the surviving Azure Workers. Check
+each application's ID and note any gap between successful writes. Start the VPS Worker again
 with `docker compose --env-file cluster.env up -d worker`.
 
 For the website's Topology tab, set the server-only variable
 `TRACKER_TOPOLOGY_SPARK_MASTERS=VPS=http://100.77.236.48:18080/`.
 
-To return the positions job to local execution, remove the three Standalone
-settings from `.env.vps` and recreate the same `spark-positions` service
-again. The checkpoints remain in the same MinIO bucket.
+The website's Topology environment should include both driver UI origins:
+`TRACKER_TOPOLOGY_SPARK_DRIVER=http://100.77.236.48:18082/` and
+`TRACKER_TOPOLOGY_SPARK_HISTORY_DRIVER=http://100.77.236.48:18084/`. The
+checkpoints remain in the same MinIO bucket through restarts and failover.

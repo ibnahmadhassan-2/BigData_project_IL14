@@ -115,12 +115,13 @@ type SparkWorker = SparkResources & { id: string; host: string; port: number; st
 type SparkApplication = { id: string; name: string };
 type SparkMaster = { url?: string; status: string; workers: SparkWorker[]; activeapps?: SparkApplication[] };
 type SparkWorkerState = SparkResources & { id: string; masterurl?: string; executors?: { appid: string }[] };
-const positionsApplication = "IL14 Silver positions";
+const liveApplication = "IL14 Live positions PostgreSQL";
+const historyApplication = "IL14 Silver positions Hudi history";
 const sparkMasterStatus: Record<string, ComponentStatus> = {
   ALIVE: "Active", STANDBY: "Standby", RECOVERING: "Recovering", COMPLETING_RECOVERY: "Recovering",
 };
 
-async function driverNode(base: string | undefined): Promise<ClusterNode | null> {
+async function driverNode(base: string | undefined, name: string, expectedApplication: string): Promise<ClusterNode | null> {
   const uiAddress = sparkUIOrigin(base);
   if (!uiAddress) return null;
   let applicationId: string | undefined;
@@ -129,16 +130,17 @@ async function driverNode(base: string | undefined): Promise<ClusterNode | null>
     if (!Array.isArray(applications) || !applications.every((app) => typeof app?.id === "string" && typeof app.name === "string")) {
       throw new Error("Invalid Spark applications response");
     }
-    applicationId = applications.find(({ name }) => name === positionsApplication)?.id;
+    applicationId = applications.find(({ name }) => name === expectedApplication)?.id;
     return true;
   });
   return {
-    ...health, id: "driver-" + uiAddress, name: "Spark Driver", role: "Driver", uiAddress,
+    ...health, id: expectedApplication === historyApplication ? "driver-history" : "driver-live",
+    name, role: "Driver", uiAddress,
     address: null, registeredMaster: null, registeredMasterId: null, resources: null,
     applicationIds: applicationId ? [applicationId] : [],
     detail: health.status !== "Online" ? health.detail : applicationId
-      ? "The driver reports the live positions application " + applicationId + "."
-      : "The driver API responded. The live positions application has yet to appear.",
+      ? "The driver reports " + expectedApplication + " as " + applicationId + "."
+      : "The driver API responded. " + expectedApplication + " has yet to appear.",
   };
 }
 
@@ -153,10 +155,10 @@ function resources({ cores, coresused, memory, memoryused }: SparkResources) {
   return { cores: measured(cores), usedCores: measured(coresused), memoryMiB: measured(memory), usedMemoryMiB: measured(memoryused) };
 }
 
-async function standaloneCluster(): Promise<Pick<TopologySnapshot, "cluster" | "applicationId">> {
+async function standaloneCluster(): Promise<Pick<TopologySnapshot, "cluster" | "applicationId" | "applicationIds">> {
   const masterEndpoints = sparkEndpoints(process.env.TRACKER_TOPOLOGY_SPARK_MASTERS, "Master");
   const workerEndpoints = sparkEndpoints(process.env.TRACKER_TOPOLOGY_SPARK_WORKERS, "Worker");
-  if (!masterEndpoints.length && !workerEndpoints.length) return { cluster: null, applicationId: null };
+  if (!masterEndpoints.length && !workerEndpoints.length) return { cluster: null, applicationId: null, applicationIds: { live: null, history: null } };
   const [masters, directWorkers] = await Promise.all([
     Promise.all(masterEndpoints.map(async ({ id, name, base, uiAddress }) => {
       let payload: SparkMaster | undefined;
@@ -217,8 +219,11 @@ async function standaloneCluster(): Promise<Pick<TopologySnapshot, "cluster" | "
     ({ id: "worker-" + worker.id, name: worker.host || worker.id, role: "Worker", uiAddress: sparkUIOrigin(worker.webuiaddress),
       address: sparkAddress(`spark://${worker.host}:${worker.port}`), resources: worker.state === "ALIVE" ? resources(worker) : null,
       applicationIds: [], ...registration(worker), ...reportedHealth(worker) }));
-  const application = activeMaster?.payload?.activeapps?.find(({ name }) => name === positionsApplication);
-  return { cluster: [...masters.map(({ node }) => node), ...workers, ...discovered], applicationId: application?.id ?? null };
+  const applications = activeMaster?.payload?.activeapps ?? [];
+  const liveId = applications.find(({ name }) => name === liveApplication)?.id ?? null;
+  const historyId = applications.find(({ name }) => name === historyApplication)?.id ?? null;
+  return { cluster: [...masters.map(({ node }) => node), ...workers, ...discovered],
+    applicationId: liveId, applicationIds: { live: liveId, history: historyId } };
 }
 
 type QueryRow = { query: string; lastBatch: Date };
@@ -310,7 +315,7 @@ async function databaseEvidence(database: string | undefined) {
 }
 
 export const topologySnapshot = memoFeed<TopologySnapshot>(4000, async () => {
-  const [database, mbta, kafka, minio, grafana, airflow, spark, coordinator, driver] = await Promise.all([
+  const [database, mbta, kafka, minio, grafana, airflow, spark, coordinator, liveDriver, historyDriver] = await Promise.all([
     databaseEvidence(process.env.TRACKER_DATABASE_URL),
     httpProbe("https://api-v3.mbta.com", "/vehicles?filter%5Broute%5D=1&page%5Blimit%5D=1", "MBTA V3 vehicles",
       async (res) => {
@@ -335,10 +340,11 @@ export const topologySnapshot = memoFeed<TopologySnapshot>(4000, async () => {
       }),
     standaloneCluster(),
     zooKeeperNode(process.env.TRACKER_TOPOLOGY_ZOOKEEPER),
-    driverNode(process.env.TRACKER_TOPOLOGY_SPARK_DRIVER),
+    driverNode(process.env.TRACKER_TOPOLOGY_SPARK_DRIVER, "Live Spark Driver", liveApplication),
+    driverNode(process.env.TRACKER_TOPOLOGY_SPARK_HISTORY_DRIVER, "Hudi History Spark Driver", historyApplication),
   ]);
-  const cluster = spark.cluster || coordinator || driver
-    ? [coordinator, ...(spark.cluster ?? []), driver].filter((node): node is ClusterNode => node !== null) : null;
+  const cluster = spark.cluster || coordinator || liveDriver || historyDriver
+    ? [coordinator, ...(spark.cluster ?? []), liveDriver, historyDriver].filter((node): node is ClusterNode => node !== null) : null;
   const checkedAt = new Date().toISOString();
   const history = await observeCluster(cluster, spark.applicationId, checkedAt);
   return {
