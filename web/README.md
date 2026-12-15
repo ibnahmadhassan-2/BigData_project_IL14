@@ -138,6 +138,7 @@ Use the following optional server-only settings for direct health probes.
 | Setting | Expected value |
 | --- | --- |
 | `TRACKER_TOPOLOGY_KAFKA` | The private plaintext `host:port` listener, checked with a Kafka ApiVersions request |
+| `TRACKER_TOPOLOGY_KAFKA_UI`, `TRACKER_TOPOLOGY_KAFKA_UI_DIRECT` | Public and direct Kafka UI origins. The tracker checks `/actuator/health` using the direct origin when supplied. |
 | `TRACKER_TOPOLOGY_MINIO` | MinIO API origin, checked at `/minio/health/live` |
 | `TRACKER_TOPOLOGY_MINIO_CONSOLE` | Browser-facing MinIO Console origin for inspector links |
 | `TRACKER_TOPOLOGY_MINIO_BUCKET` | MinIO bucket shown in lakehouse paths, defaults to `il14` |
@@ -149,6 +150,8 @@ Use the following optional server-only settings for direct health probes.
 | `TRACKER_TOPOLOGY_SPARK_WORKERS` | Comma-separated Worker UI origins. Use the same hostnames or IPs Spark reports in the Master UI. |
 | `TRACKER_TOPOLOGY_SPARK_DRIVER` | Live positions driver's UI origin, checked at `/api/v1/applications` |
 | `TRACKER_TOPOLOGY_SPARK_HISTORY_DRIVER` | Hudi history driver's UI origin, checked at `/api/v1/applications` |
+| `TRACKER_TOPOLOGY_SPARK_BATCH_DRIVER` | Link to the batch driver UI, available while a batch job is running |
+| `TRACKER_TOPOLOGY_SPARK_CONTROLS` | Browser URL for the private Spark Controls console, shown in the cluster header and endpoint directory |
 | `TRACKER_TOPOLOGY_ZOOKEEPER` | Private `host:port` of the ZooKeeper client listener, checked with read-only `srvr` |
 
 For the current VPS and Azure cluster, add this to `.env.local` for local

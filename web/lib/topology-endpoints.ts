@@ -88,6 +88,8 @@ export function topologyEndpoints(cluster: EndpointNode[] | null): Record<string
     minio.length && /^[a-z0-9][a-z0-9.-]+$/.test(bucket) ? [{ label, address: `s3a://${bucket}/${path}` }] : [];
   const kafka = tcpAddress(env.TRACKER_TOPOLOGY_KAFKA);
   const broker = kafka ? [{ label: "Kafka bootstrap server", address: `${kafka.host}:${kafka.port}` }] : [];
+  const kafkaUI = webEndpoint("Kafka UI", env.TRACKER_TOPOLOGY_KAFKA_UI || env.TRACKER_TOPOLOGY_KAFKA_UI_DIRECT,
+    "/", env.TRACKER_TOPOLOGY_KAFKA_UI_DIRECT);
   const positions = [{ label: "Kafka topic", address: "positions_vehicules" }];
   const stopTimes = [
     { label: "Kafka predictions topic", address: "predictions_arrets" },
@@ -100,7 +102,10 @@ export function topologyEndpoints(cluster: EndpointNode[] | null): Record<string
     mbta: webEndpoint("MBTA vehicles JSON", "https://api-v3.mbta.com", "/vehicles?page%5Blimit%5D=1"),
     producer: [...broker, ...positions],
     "stop-producer": [...broker, ...stopTimes],
-    kafka: broker,
+    kafka: [...broker, ...kafkaUI],
+    "kafka-ui": kafkaUI,
+    "spark-controls": webEndpoint("Open Spark Controls", env.TRACKER_TOPOLOGY_SPARK_CONTROLS),
+    "batch-runtime": webEndpoint("Batch Spark driver UI", env.TRACKER_TOPOLOGY_SPARK_BATCH_DRIVER),
     bronze: [...objectPath("Bronze prefix", "bronze/"), ...minio],
     live: driver,
     history: [...historyDriver, ...objectPath("Hudi vehicle history table", "silver/vehicle_positions_v1")],
@@ -157,15 +162,18 @@ export function endpointDirectory(): EndpointGroup[] {
   const zoo = tcpAddress(env.TRACKER_TOPOLOGY_ZOOKEEPER);
   cluster.push({ id: "zookeeper", name: "ZooKeeper", role: "ZooKeeper", uiAddress: null, address: zoo ? `${zoo.host}:${zoo.port}` : null });
   const endpoints = topologyEndpoints(cluster);
-  const groups = [
+  const groups: { title: string; ids: string[] }[] = [
     { title: "Dashboards and tracker", ids: ["grafana", "tracker"] },
-    { title: "Spark cluster", ids: cluster.map((node) => node.id) },
-    { title: "Brokers and storage", ids: ["kafka", "minio", "postgres", "silver", "gold", "bronze"] },
-    { title: "Acquisition and jobs", ids: ["airflow", "mbta", "producer", "stop-producer", "live", "history", "forecast", "refresh"] },
+    { title: "Spark cluster", ids: [...(endpoints["spark-controls"].length ? ["spark-controls"] : []), ...cluster.map((node) => node.id)] },
+    { title: "Brokers and storage", ids: ["kafka", ...(endpoints["kafka-ui"].length ? ["kafka-ui"] : []), "minio", "postgres", "silver", "gold", "bronze"] },
+    { title: "Acquisition and jobs", ids: ["airflow", "batch-runtime", "mbta", "producer", "stop-producer", "live", "history", "forecast", "refresh"] },
   ];
   return groups.map(({ title, ids }) => ({
     title,
     components: ids.map((id) => {
+      if (id === "spark-controls") return {
+        id, title: "Spark Controls", description: "Private console for Masters and Workers", endpoints: endpoints[id],
+      };
       const node = cluster.find((item) => item.id === id);
       if (node) return {
         id, title: node.role === "Master" || node.role === "Worker" ? `${node.name} · Spark ${node.role}` : node.name,

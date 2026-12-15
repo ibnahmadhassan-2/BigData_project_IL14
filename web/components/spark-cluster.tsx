@@ -1,6 +1,6 @@
 "use client";
 
-import { Activity, ArrowRight, Clock3, Cpu, Database, HardDrive, Network, Server, Terminal, Waypoints } from "lucide-react";
+import { Activity, ArrowRight, Clock3, Cpu, Database, ExternalLink, HardDrive, Network, Server, Terminal, Waypoints } from "lucide-react";
 import { useState } from "react";
 import type { ComponentHealth, ComponentStatus, TopologySnapshot } from "@/lib/topology";
 import { TopologyEndpoints } from "./topology-endpoints";
@@ -17,9 +17,9 @@ export function TopologyStatus({ value, unreachable }: { value: ComponentStatus;
   return <span className="topology-status" data-status={label}><i />{label}</span>;
 }
 
-type DiagramNode = ComponentHealth & { id: string; title: string; subtitle: string; x: number; y: number; kind: "coordinator" | "master" | "worker" | "driver" | "app" | "sink" | "orchestration" };
-type DiagramEdge = { from: DiagramNode; to: DiagramNode; kind: "coordination" | "control" | "execution" | "write" | "orchestration"; engaged: boolean };
-const icons = { coordinator: Waypoints, master: Server, worker: Cpu, driver: Terminal, app: Activity, sink: Database, orchestration: Clock3 };
+type DiagramNode = ComponentHealth & { id: string; title: string; subtitle: string; x: number; y: number; kind: "coordinator" | "master" | "worker" | "driver" | "app" | "sink" };
+type DiagramEdge = { from: DiagramNode; to: DiagramNode; kind: "coordination" | "control" | "execution" | "write"; engaged: boolean };
+const icons = { coordinator: Waypoints, master: Server, worker: Cpu, driver: Terminal, app: Activity, sink: Database };
 
 function Edge({ from, to, kind, engaged, selected }: DiagramEdge & { selected: string }) {
   const start = from.x + nodeWidth / 2;
@@ -61,12 +61,11 @@ export function SparkCluster({ snapshot, failed, paused, formatTime }: {
   const historyAppId = masterHistoryId ?? driverHistoryId ?? null;
   const failover = snapshot.failover;
   const highlighting = !failed && failover && Date.parse(snapshot.checkedAt) - Date.parse(failover.at) < 120_000;
-  const streamingHeight = 72 + 92 * Math.max(2, masters.length, workers.length);
-  const height = streamingHeight + 180;
+  const height = 72 + 92 * Math.max(2, masters.length, workers.length);
   const headings = coordinator ? ["Coordination", "Masters", "Workers", "Drivers", "Applications", "Outputs"] : ["Masters", "Workers", "Drivers", "Applications", "Outputs"];
   const width = coordinator ? 1422 : 1184;
   const column = (index: number) => 112 + 238 * (index + (coordinator ? 1 : 0));
-  const center = (streamingHeight + 32) / 2;
+  const center = (height + 32) / 2;
   const row = (index: number, count: number) => center + (index - (count - 1) / 2) * 92;
   const coordinatorNode: DiagramNode | null = coordinator ? {
     ...coordinator, ...(failed ? unknown : {}), unreachable: !failed && coordinator.unreachable,
@@ -109,20 +108,9 @@ export function SparkCluster({ snapshot, failed, paused, formatTime }: {
     subtitle: !failed && snapshot.writes[sink] ? formatTime(snapshot.writes[sink]) : "Write time unavailable",
     kind: "sink", x: column(4), y: row(index, 2),
   }));
-  const airflow: DiagramNode = {
-    ...(failed ? unknown : snapshot.components.airflow ?? unknown),
-    id: "airflow", title: "Apache Airflow", subtitle: "Scheduled batch jobs",
-    kind: "orchestration", x: column(2), y: streamingHeight + 130,
-  };
-  const batchRuntime: DiagramNode = {
-    ...(failed ? unknown : snapshot.components["batch-runtime"] ?? unknown),
-    id: "batch-runtime", title: "Batch Spark runtime", subtitle: "Separate from live stream",
-    kind: "driver", x: column(4), y: airflow.y,
-  };
   const nodes = [...(coordinatorNode ? [coordinatorNode] : []), ...masterNodes, ...workerNodes,
-    ...driverNodes, ...applications, ...sinks, airflow, batchRuntime];
+    ...driverNodes, ...applications, ...sinks];
   const edges: DiagramEdge[] = [
-    { from: airflow, to: batchRuntime, kind: "orchestration", engaged: false },
     ...(coordinatorNode ? masterNodes.map((to): DiagramEdge => ({
       from: coordinatorNode, to, kind: "coordination",
       engaged: coordinatorNode.status === "Online" && ["Active", "Standby", "Recovering"].includes(to.status),
@@ -165,9 +153,15 @@ export function SparkCluster({ snapshot, failed, paused, formatTime }: {
   }
   const continuity = !failover?.afterApplication || !failover.beforeApplication ? "Application continuity unconfirmed"
     : failover.afterApplication === failover.beforeApplication ? "Same application continued" : "Application ID changed";
+  const controls = snapshot.endpoints["spark-controls"]?.[0]?.href;
 
   return <section className="monitor-panel spark-cluster" aria-label="Spark cluster">
-    <div className="monitor-panel-head"><div><h2>Spark cluster</h2><p>Standalone streaming and Airflow batch orchestration</p></div><Network size={20} /></div>
+    <div className="monitor-panel-head">
+      <div><h2>Spark cluster</h2><p>Master election, Workers and streaming applications</p></div>
+      {controls ? <a className="monitor-link" href={controls} target="_blank" rel="noreferrer">
+        Spark Controls <ExternalLink size={15} aria-hidden="true" />
+      </a> : <Network size={20} />}
+    </div>
     <dl className="spark-overview">
       <div><dt>Active Master</dt><dd data-tone={leader ? "active" : undefined}>{leader?.name ?? (elected.length > 1 ? "Conflicting reports" : "Awaiting election")}</dd></div>
       <div><dt>Standby Master</dt><dd>{standby.map((node) => node.name).join(", ") || "Unavailable"}</dd></div>
@@ -203,7 +197,7 @@ export function SparkCluster({ snapshot, failed, paused, formatTime }: {
     <div className="spark-legend" aria-label="Diagram legend">
       {coordinator && <span data-kind="coordination"><i />Master election</span>}
       <span data-kind="control"><i />Control</span><span data-kind="execution"><i />Executor assignment</span>
-      <span data-kind="write"><i />Writes</span><span data-kind="orchestration"><i />Batch orchestration</span>
+      <span data-kind="write"><i />Writes</span>
       <small>Animations illustrate reported connections.</small>
     </div>
 

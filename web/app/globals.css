@@ -616,10 +616,8 @@ button:disabled { cursor: default; }
 .spark-connections g[data-kind="coordination"], .spark-legend [data-kind="coordination"] { --edge: #d6b5f1; }
 .spark-connections g[data-kind="execution"], .spark-legend [data-kind="execution"] { --edge: #74dbc5; }
 .spark-connections g[data-kind="write"], .spark-legend [data-kind="write"] { --edge: #ffc294; }
-.spark-connections g[data-kind="orchestration"], .spark-legend [data-kind="orchestration"] { --edge: #d6b5f1; }
 .spark-connections path { fill: none; stroke: var(--edge); stroke-width: 1.3; opacity: .21; }
 .spark-connections [data-kind="control"][data-engaged="false"] .spark-edge-base { stroke-dasharray: 4 4; }
-.spark-connections [data-kind="orchestration"] .spark-edge-base { stroke-dasharray: 5 5; opacity: .55; }
 .spark-connections [data-engaged="true"] .spark-edge-base { opacity: .65; }
 .spark-connections [data-selected="true"] .spark-edge-base { stroke-width: 2; }
 .spark-connections .spark-edge-flow { opacity: .9; stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 1 13; animation: spark-edge-travel 2.5s linear infinite; }
@@ -632,7 +630,6 @@ button:disabled { cursor: default; }
 }
 .spark-node > svg { color: #a8c1dc; flex-shrink: 0; }
 .spark-node[data-kind="coordinator"] > svg { color: #d6b5f1; }
-.spark-node[data-kind="orchestration"] > svg { color: #d6b5f1; }
 .spark-node > span { min-width: 0; display: grid; gap: 3px; }
 .spark-node strong { font-size: .79rem; line-height: 1; }
 .spark-node small { color: var(--muted); font: .64rem var(--mono); white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

@@ -315,7 +315,7 @@ async function databaseEvidence(database: string | undefined) {
 }
 
 export const topologySnapshot = memoFeed<TopologySnapshot>(4000, async () => {
-  const [database, mbta, kafka, minio, grafana, airflow, spark, coordinator, liveDriver, historyDriver] = await Promise.all([
+  const [database, mbta, kafka, kafkaUI, minio, grafana, airflow, spark, coordinator, liveDriver, historyDriver] = await Promise.all([
     databaseEvidence(process.env.TRACKER_DATABASE_URL),
     httpProbe("https://api-v3.mbta.com", "/vehicles?filter%5Broute%5D=1&page%5Blimit%5D=1", "MBTA V3 vehicles",
       async (res) => {
@@ -323,6 +323,12 @@ export const topologySnapshot = memoFeed<TopologySnapshot>(4000, async () => {
         return true;
       }),
     kafkaProbe(process.env.TRACKER_TOPOLOGY_KAFKA),
+    httpProbe(process.env.TRACKER_TOPOLOGY_KAFKA_UI_DIRECT || process.env.TRACKER_TOPOLOGY_KAFKA_UI,
+      "/actuator/health", "Kafka UI", async (res) => {
+        const body = await res.json();
+        if (typeof body.status !== "string") throw new Error("Invalid Kafka UI health response");
+        return body.status === "UP";
+      }),
     httpProbe(process.env.TRACKER_TOPOLOGY_MINIO, "/minio/health/live", "MinIO"),
     httpProbe(process.env.TRACKER_TOPOLOGY_GRAFANA, "/api/health", "Grafana",
       async (res) => {
@@ -349,7 +355,7 @@ export const topologySnapshot = memoFeed<TopologySnapshot>(4000, async () => {
   const history = await observeCluster(cluster, spark.applicationId, checkedAt);
   return {
     checkedAt, ...spark, cluster, ...history, writes: database.writes, endpoints: topologyEndpoints(cluster),
-    components: { ...database.components, mbta, kafka, minio, grafana, airflow,
+    components: { ...database.components, mbta, kafka, "kafka-ui": kafkaUI, minio, grafana, airflow,
       "batch-runtime": known("Unknown", "Airflow submits batch work to a separate Spark runtime. This monitor has no direct runtime or DAG run evidence."),
       tracker: known("Online", "The tracker topology API responded.") },
     events: database.events,

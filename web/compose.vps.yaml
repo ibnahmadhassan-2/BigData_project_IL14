@@ -1,5 +1,10 @@
 services:
   tracker:
+    environment:
+      TRACKER_TOPOLOGY_KAFKA_UI: ${TRACKER_TOPOLOGY_KAFKA_UI:-https://kafka.wseq20.site/}
+      TRACKER_TOPOLOGY_KAFKA_UI_DIRECT: ${TRACKER_TOPOLOGY_KAFKA_UI_DIRECT:-http://100.77.236.48:28682/}
+      TRACKER_TOPOLOGY_SPARK_BATCH_DRIVER: ${TRACKER_TOPOLOGY_SPARK_BATCH_DRIVER:-http://100.77.236.48:18083/}
+      TRACKER_TOPOLOGY_SPARK_CONTROLS: ${TRACKER_TOPOLOGY_SPARK_CONTROLS:-https://spark-control.wseq20.site/}
     networks:
       - default
       - app

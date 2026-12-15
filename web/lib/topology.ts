@@ -45,6 +45,7 @@ export const graph = [
   { id: "stop-producer", title: "Stop-times producer", subtitle: "Schedules · predictions", kind: "source", x: 286, y: 320 },
   { id: "airflow", title: "Apache Airflow", subtitle: "Batch orchestration", kind: "orchestration", x: 96, y: 448 },
   { id: "batch-runtime", title: "Batch Spark runtime", subtitle: "Historical and ML jobs", kind: "spark", x: 286, y: 448 },
+  { id: "kafka-ui", title: "Kafka UI", subtitle: "Topics · consumer groups", kind: "app", x: 477, y: 94 },
   { id: "kafka", title: "Apache Kafka", subtitle: "Positions · arrivals", kind: "queue", x: 477, y: 235 },
   { id: "bronze", title: "Bronze archiver", subtitle: "Kafka messages → JSONL", kind: "storage", x: 477, y: 448 },
   { id: "live", title: "Spark live query", subtitle: "Latest positions", kind: "spark", x: 666, y: 94 },
@@ -61,7 +62,7 @@ export const graph = [
 
 export const links = [
   ["mbta", "producer"], ["mbta", "stop-producer"], ["producer", "kafka"], ["stop-producer", "kafka"],
-  ["kafka", "live"], ["kafka", "history"], ["kafka", "forecast"], ["kafka", "bronze"],
+  ["kafka", "live"], ["kafka", "history"], ["kafka", "forecast"], ["kafka", "bronze"], ["kafka", "kafka-ui"],
   ["live", "postgres"], ["history", "silver"], ["forecast", "gold"], ["bronze", "minio"],
   ["silver", "minio"], ["gold", "minio"], ["gold", "refresh"], ["refresh", "postgres"],
   ["postgres", "tracker"], ["postgres", "grafana"], ["airflow", "batch-runtime"],

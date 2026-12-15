@@ -22,7 +22,7 @@ const bostonTime = new Intl.DateTimeFormat("en-US", {
 });
 const unknown: ComponentHealth = { status: "Unknown", detail: "No current health evidence." };
 const active = (status: ComponentStatus) => status === "Active" || status === "Online";
-const transitional = new Set(["mbta", "kafka", "postgres", "grafana", "minio", "airflow"]);
+const transitional = new Set(["mbta", "kafka", "kafka-ui", "postgres", "grafana", "minio", "airflow"]);
 
 const connections: Connection[] = links.map(([from, to]) => {
   const a = nodeById.get(from)!;
