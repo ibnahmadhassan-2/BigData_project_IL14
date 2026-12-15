@@ -38,7 +38,7 @@ Les comptes admin d'Airflow et Grafana utilisent respectivement LAB_UI et
 LAB_ADMIN. LAB_DB, LAB_READ, LAB_STORAGE et LAB_JWT sont réservés aux services.
 L'accès anonyme Viewer ne convient qu'au laboratoire lié à la boucle locale.
 Le labo n'utilise aucune connexion Airflow enregistrée. Le socket Unix est
-partagé par deux conteneurs seulement. Un processus Spark à la fois, délai
+utilisé par le scheduler et le worker. Un seul traitement batch à la fois, délai
 maximal de 1 980 secondes avant arrêt du groupe, délai socket 2 650 secondes,
 timeout Airflow 50 min. Pools `il14_spark` et `il14_grafana_refresh` d'un slot.
 Aucun opérateur différé dans ces DAGs. Le triggerer reste dans la variante historique.
@@ -55,7 +55,6 @@ avec validation des formats.
 
 ```powershell
 .\.venv\Scripts\python.exe -B airflow/local/load_data.py
-python -B -c "import json;print(json.dumps([json.load(open(x)) for x in ['contracts/vehicle_position.example.json','spark/fixtures/mbta-matched.json']]))" | docker exec -i il14-lab-orchestrator-1 python -B /opt/local/put_fixture.py
 ```
 
 Sur un nouvel environnement, créer le bucket il14-test dans le MinIO du labo
@@ -65,14 +64,8 @@ archives absentes. Le chargeur refuse un bucket existant sauf avec `--resume`
 après copie interrompue, avant toute écriture métier. Les identifiants de
 la source ne sont pas enregistrés dans le conteneur de destination.
 
-Les entrées `fixtures/positions` et `fixtures/mbta` contiennent les exemples
-du dépôt. Dans le laboratoire seulement, le paramètre `input_mode=fixture`
-remplace la lecture Kafka par un flux fichier Spark. Il conserve la validation,
-les clés, les fonctions foreachBatch et les écritures Hudi de C. La seconde
-écriture de position déclenche une exception unique après upsert. Attendre le
-retry. Ne pas réinitialiser les checkpoints. Le flux Kafka standard reste le
-choix par défaut. Ne jamais mélanger un flux réel et cette fixture dans les
-mêmes tables. Le laboratoire sépare les buckets par défaut.
+Dans le laboratoire séparé, `input_mode=fixture` sélectionne des snapshots
+de test déjà présents dans il14-test. Le DAG horaire ne crée aucune fixture.
 
 ## Kafka privé et parcours de validation
 
@@ -93,40 +86,77 @@ Attendre Kafka healthy avant la création des topics. Le service broker-init doi
 Le producteur valide les trois JSON hors publication puis avec --publish.
 La vérification porte aussi sur le réseau et l'absence de publication de ports.
 
-**Reproduction des mesures de novembre sur volumes dédiés.** Laisser LAB_UNIFIED
-absent. Charger les données historiques du paragraphe précédent, vérifier le
-modèle et les publications historique et ML. Initialiser une seule fois le bucket
-Kafka avec les dépendances de reporting. Les données live y seront exclusivement
-issues de Kafka. Ne pas actualiser en parallèle le modèle ou les jours historiques
-du premier bucket. Cette copie est figée et les deux scénarios utilisent la même
-base de présentation. Le mode séparé sert aux tests de rejeu.
+## Silver continu
+
+Utiliser le réseau il14-lab et le broker interne kafka:29092. Les producteurs
+et Bronze sont des services indépendants. Vérifier séparément leur activité.
+Le service spark du Compose est un worker batch. Son état healthy prouve
+uniquement la présence du socket.
+
+1. Contrôler les anciens runs, les copies @once, les processus Spark et les
+   autres piles qui pourraient viser le même MinIO. Un DAG suspendu peut
+   conserver un run actif. Dans ce cas, attendre sa clôture avant la bascule.
+   Sortir les anciennes copies Silver du répertoire de découverte ou renommer
+   leur extension en .disabled. Conserver les logs, les volumes et les offsets.
+2. Vérifier que le laboratoire fonctionne en mode séparé. Le projet
+   `il14-lab-streaming` rejoint le réseau existant `il14-lab_default`.
+   Il utilise exclusivement `il14-kafka-test` dans MinIO, comme Gold horaire.
+   Vérifier les droits et les checkpoints avant le premier lancement.
+   Ne pas utiliser ce fichier Compose pour un laboratoire unifié ou pour il14-proof.
+3. Prévoir deux JVM supplémentaires (limite de 2 Gio chacune) en plus du worker
+   batch. Les noms de conteneurs fixes empêchent une mise à l’échelle accidentelle
+   sur le moteur local. Ne jamais lancer une seconde copie via `docker run`.
+
+### Redémarrage du laboratoire existant
+
+Depuis la racine du dépôt avec Docker Desktop Linux et le fichier privé d’origine.
+La pile batch possède déjà l’image `il14-spark:3.5.9`. La reconstruire via le
+service spark du laboratoire si elle manque. Le démarrage ne crée pas de topics
+et ne lance ni les producteurs ni Bronze.
 
 ```powershell
-docker @lab exec -T orchestrator python -B /opt/local/kafka_store.py
-python -B airflow/local/kafka_seed.py --publish
-python -B airflow/local/rehearse.py kafka_silver
-# Attendre success, y compris la reprise des positions
-python -B airflow/local/rehearse.py kafka_hourly
-# Attendre success puis rejouer exactement la même position
-python -B airflow/local/kafka_seed.py --publish --position-only
-docker @lab exec -T orchestrator airflow dags test il14_silver 2026-11-21T18:01:00Z
-docker @lab exec -T orchestrator airflow dags test il14_hourly 2026-11-22T01:10:00Z
-python -B airflow/local/check_grafana.py
-Get-Content -Raw airflow/tests/lab_contracts.py | docker exec -i il14-lab-orchestrator-1 python -B -
-docker @lab exec -T orchestrator airflow dags pause --treat-dag-id-as-regex -y '^once_'
+$lab = @('compose','--env-file','airflow/.env.local','-f','airflow/compose.local.yml','-f','airflow/compose.broker.yml')
+$live = @('compose','--env-file','airflow/.env.local','-f','airflow/compose.streaming.yml')
+docker @lab up -d --wait
+docker @lab exec -T orchestrator airflow dags list-import-errors
+docker @lab exec -T orchestrator airflow dags list --local
+docker @lab exec -T db psql -U postgres -d airflow -c "SELECT dag_id,run_id,state FROM dag_run WHERE state IN ('running','queued')"
+docker @lab exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server kafka:29092
+docker ps
+docker @live config -q
+# Continuer uniquement si aucun autre writer ne cible ces tables.
+docker @live up -d
+docker @live ps
+docker @live logs --tail 30
+docker @lab exec -T orchestrator python -B /opt/local/stream_status.py
 ```
 
-**Pour travailler sur un nouveau poste sans les anciennes archives.** Sur volumes
-neufs seulement, ajouter LAB_UNIFIED=true au fichier privé .env.local avant le
-premier démarrage. Le démarrage unifié crée il14-test s'il manque.
-Les quatre traitements partagent alors cette
-racine. Ne pas utiliser seed, les fixtures, kafka_store ou les copies @once.
-Créer les topics puis publier les exemples comme ci-dessus. Tester Silver et Gold
-aux dates indiquées. Pour ML planifié, suivre le protocole simulateur ci-dessous.
+Relancer la dernière commande après de nouveaux messages. Elle lit les deux
+derniers lots validés, la somme des offsets par topic et les derniers commits
+Hudi. Elle suppose que les quatre tables ont déjà reçu des données. Un offset
+réservé sans fichier commits correspondant ne constitue pas un succès. Les
+identifiants de requêtes doivent rester stables après redémarrage. Les horaires
+peuvent rester inchangés en l’absence de nouvelle publication GTFS.
+
+Docker applique `unless-stopped`. Après un arrêt manuel, utiliser `up -d`.
+Pour redémarrer un seul flux, par exemple après un lot terminé, exécuter
+`docker @live restart positions` ou `docker @live restart mbta`. Vérifier
+la reprise avant de redémarrer l’autre. Un arrêt en cours de micro-lot peut
+produire des erreurs Spark de fermeture. Vérifier que le prochain lot est
+validé, que les commits Hudi avancent et que les clés restent uniques.
+Pour arrêter le projet, exécuter `docker @live stop` puis `docker @lab stop`.
+Conserver les volumes, le réseau et les checkpoints. Une politique de
+redémarrage ne détecte pas à elle seule un flux bloqué.
+
+Le CLI sans --local peut afficher des versions historiques. Vérifier is_stale
+dans la table dag. Ne pas activer --publish-positions en même temps que la
+publication horaire des positions. Vérifier Gold sur une fenêtre avec des
+arrivées appariées dans les 24 heures closes.
+
+Pour ML planifié, suivre le protocole simulateur ci-dessous.
 Pour un test manuel sur observations, charger cinq jours avec le DAG quotidien.
 Sélectionner la version et l'intervalle dans la copie Grafana.
-Cette variante a été vérifiée au niveau du routage uniquement. Les données de
-novembre et le contenu des volumes ne sont pas distribués avec Git.
+Les données de novembre et le contenu des volumes ne sont pas distribués avec Git.
 
 ## Installation indépendante de contrôle
 
@@ -156,6 +186,13 @@ il14-lab uniquement. Ne pas les exécuter dans il14-proof.
 Le scheduler local exige la variable Airflow il14_sim_dataset au format sim:<run-id>.
 Le mode manuel accepte le paramètre dataset_id. Garder ML suspendu jusqu'au
 contrôle des cinq dates. Ne pas réutiliser le même identifiant pour d'autres entrées.
+
+Ne jamais lancer sim_silver.py si un flux stops écrit dans la même table.
+Si Silver contient déjà le dataset, vérifier les dates via le contrôle Spark avec une version de contrôle inédite, sans régénérer les entrées. Attendre que le worker soit libre.
+
+```powershell
+docker @lab exec -T spark python -B -m airflow_jobs gate sim:il14-dec07-11 il14-dec07-11-check-20261215
+```
 
 La recette de décembre a utilisé le fichier simulator/replay.py de l'objet Git
 9fa6e81, branche origin/hamzakun57-student-d-mllib-grafana-pipeline. Ce fichier
@@ -192,7 +229,6 @@ qui n'a pas déjà été utilisée sur ce DAG. La date du modèle ci-dessous ré
 l'artefact existant si présent. Ces tests écrivent dans le laboratoire.
 
 ```powershell
-docker @lab exec -T orchestrator airflow dags test -c '{"input_mode":"fixture"}' il14_silver 2026-11-21T18:01:00Z
 docker @lab exec -T orchestrator airflow dags test -c '{"input_mode":"fixture"}' il14_hourly 2026-11-22T01:10:00Z
 docker @lab exec -T orchestrator airflow dags test -c '{"dataset_id":"mbta-observed"}' il14_ml 2026-12-12T02:00:00Z
 docker @lab exec -T orchestrator airflow dags test -c '{"service_date":"2026-11-16","route_id":"1"}' il14_daily_historical 2026-11-17T17:00:00Z
@@ -204,7 +240,6 @@ logique et une seule échéance @once. Les copies ne sont pas versionnées.
 Les DAGs métier gardent leurs crons et leur état suspendu.
 
 ```powershell
-python -B airflow/local/rehearse.py silver
 python -B airflow/local/rehearse.py daily
 python -B airflow/local/rehearse.py ml
 python -B airflow/local/rehearse.py hourly
@@ -216,8 +251,7 @@ python -B airflow/local/check_grafana.py
 Exécuter la preuve Hudi lorsque le runtime est libre. Elle crée une table de
 test unique sous validation/ et ne supprime rien. Pour le mode périodique
 réel, vérifier les données, écarter tout writer concurrent et utiliser le
-bouton de pause du DAG choisi dans Airflow après accord. La fréquence Silver
-est une cible. Les JVM locales peuvent prendre plus d'une minute.
+bouton de pause du DAG choisi dans Airflow après accord. Les micro-lots peuvent durer plus que leur intervalle cible.
 
 ## Dépannage et intégration collective
 

@@ -110,6 +110,47 @@ def publish_model_only(spark, root, version):
         predictions.unpersist()
 
 
+def publish_lab_live(spark, root):
+    """The split Kafka bucket has no authoritative ML or historical snapshots."""
+    import psycopg2
+    from psycopg2.extras import execute_values
+    from pyspark.sql import Window, functions as F
+    from grafana.refresh_serving import _validate_frame
+    from grafana.serving import POSITIONS_RELATION, SOURCE_PATHS, TABLE_SPECS
+    from spark.position_serving import parse_db_credentials
+    from spark.storage import exists, read_hudi_snapshot
+
+    counts = {}
+    with closing(psycopg2.connect(**parse_db_credentials())) as db, db, db.cursor() as cur:
+        cur.execute("SET LOCAL TIME ZONE 'UTC'")
+        for name in ("il14_route_hourly", POSITIONS_RELATION):
+            path = root + "/" + SOURCE_PATHS[name]
+            if name == POSITIONS_RELATION and not exists(spark, path):
+                continue
+            frame = _validate_frame(read_hudi_snapshot(spark, path), name)
+            if name == POSITIONS_RELATION:
+                latest = Window.partitionBy("vehicle_id").orderBy(
+                    F.desc("vehicle_timestamp"), F.desc("event_id"))
+                frame = frame.withColumn("_latest", F.row_number().over(latest)).where("_latest = 1")
+            spec = TABLE_SPECS[name]
+            cols = spec["columns"]
+            rows = frame.select(*cols).persist()
+            try:
+                counts[name] = rows.count()
+                if not counts[name]:
+                    raise ValueError(f"Refusing to clear {name} on empty input")
+                cur.execute(spec["ddl"])
+                cur.execute(f"DELETE FROM public.{name}")
+                execute_values(cur, f"INSERT INTO public.{name} ({','.join(cols)}) VALUES %s",
+                               (tuple(row) for row in rows.toLocalIterator()), page_size=500)
+                cur.execute(f"SELECT count(*) FROM public.{name}")
+                if cur.fetchone()[0] != counts[name]:
+                    raise ValueError(f"Serving count mismatch for {name}")
+            finally:
+                rows.unpersist()
+    result(counts)
+
+
 def refresh(spark, root, version="", scope=None):
     """Keep the old observed-only installation usable before the first live batch."""
     import psycopg2
@@ -129,6 +170,8 @@ def refresh(spark, root, version="", scope=None):
                       or not exists(spark, root + "/" + GOLD_HOURLY)):
         # A lab can host multiple cohorts. Publish only this model's two relations.
         return publish_model_only(spark, root, validate_model_version(version))
+    elif os.getenv("IL14_ENVIRONMENT") == "lab" and root == "s3a://il14-kafka-test":
+        return publish_lab_live(spark, root)
     with closing(psycopg2.connect(**parse_db_credentials())) as db, db, db.cursor() as cur:
         cur.execute("SET LOCAL TIME ZONE 'UTC'")
         # Additive migration of the local historical table created before student D's update.

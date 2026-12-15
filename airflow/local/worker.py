@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 SOCKET = Path("/run/il14/spark.sock")
-STAGES = {"silver", "gold", "report", "observed-refresh", "stream", "hourly",
+STAGES = {"silver", "gold", "report", "observed-refresh", "hourly",
           "verify-hourly", "refresh", "gate", "train", "evaluate", "predict"}
 
 

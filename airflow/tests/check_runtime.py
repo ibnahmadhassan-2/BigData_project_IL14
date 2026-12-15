@@ -16,19 +16,18 @@ def check(command, module, argv):
 
 
 for source in ["positions", "mbta", "stops"]:
-    check("stream " + source, "spark.stream", f"--source {source} --trigger available-now")
-with patch.dict(os.environ, IL14_STREAM_MODE="continuous"):
     try:
-        airflow_jobs.main("stream", "positions")
-    except RuntimeError as error:
-        assert "continuous" in str(error)
+        airflow_jobs.main("stream", source)
+    except ValueError as error:
+        assert "outside Airflow" in str(error)
     else:
-        raise AssertionError("Missing stream-mode guard")
+        raise AssertionError("Airflow must not submit streams")
 check("hourly 2026-11-16T01:00:00Z 2026-11-17T01:00:00Z", "spark.route_hours",
       "--from-hour 2026-11-16T01:00:00Z --to-hour 2026-11-17T01:00:00Z --stop-input mbta")
 check("train sim:demo demo-v1", "ml.train", "--source silver --dataset-id sim:demo --model-version demo-v1")
 check("train mbta-observed observed-v1", "ml.train",
       "--source mbta-observed --dataset-id mbta-observed --model-version observed-v1")
 check("predict observed-v1", "ml.predict", "--model-version observed-v1")
-assert callable(refresh) and parse_db_credentials()["host"] == "il14-serving-test"
+assert callable(refresh) and parse_db_credentials()["host"] == (
+    "db" if os.getenv("IL14_ENVIRONMENT") == "lab" else "il14-serving-test")
 print("Runtime dispatch checks OK (mocked CLI calls)")

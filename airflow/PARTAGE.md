@@ -1,14 +1,14 @@
 # Partage Git de la partie Airflow
 
-Branche feat/student-b-airflow, base ab26cec. Ce document recense les 54 fichiers
-Airflow à ajouter, y compris le présent manifeste. Le .gitkeep est déjà suivi.
+Branche feat/student-b-airflow. Ce manifeste recense 56 fichiers Airflow,
+y compris les deux fichiers de la bascule continue. Il exclut le .gitkeep.
 Le dossier .validation, les profils, les captures, les mots de passe, les logs,
 les clés et les données Docker restent locaux. Ne pas versionner la sauvegarde privée.
 
 ## Deux dépendances incluses dans la livraison
 
-Les deux fichiers suivants étaient présents localement et absents du commit.
-Ils sont ajoutés explicitement au lot sans réécriture du code. Le clone local a testé ces deux fichiers.
+Les deux dépendances historiques ci-dessous sont déjà suivies par Git.
+La bascule continue ne les modifie pas.
 
 La reproduction du jeu simulateur (facultative pour installer les services)
 nécessite aussi l'objet Git 9fa6e81 et le ZIP GTFS de décembre. Ne pas ajouter
@@ -45,6 +45,7 @@ airflow/compose.broker.yml
 airflow/compose.local.yml
 airflow/compose.repro.yml
 airflow/compose.serving.local.yml
+airflow/compose.streaming.yml
 airflow/compose.vps.yml
 airflow/dags/il14_daily_historical.py
 airflow/dags/il14_lib.py
@@ -68,6 +69,7 @@ airflow/local/rehearse.py
 airflow/local/seed.py
 airflow/local/sim_events.py
 airflow/local/sim_silver.py
+airflow/local/stream_status.py
 airflow/local/targets.py
 airflow/local/worker.py
 airflow/requirements-airflow.txt
@@ -82,13 +84,11 @@ airflow/tests/timeout_probe.py
 
 ## Vérifier la livraison après un clone
 
-Exécuter depuis la racine. Le manifeste contient 54 nouveaux chemins Airflow.
-Les deux modules Python sont contrôlés séparément. Le .gitkeep préexistant ne
-compte pas dans les 56 nouveaux fichiers.
+Exécuter depuis la racine pour vérifier les 56 chemins et les deux dépendances.
 
 ```powershell
 $files = @(Get-Content airflow/PARTAGE.md | Where-Object { $_ -match '^airflow/[^ ]+$' })
-if ($files.Count -ne 54) { throw 'Inventaire différent' }
+if ($files.Count -ne 56) { throw 'Inventaire différent' }
 git ls-files --error-unmatch -- $files scripts/common/historical_targets.py scripts/bronze/historical_pipeline.py
 git status --short --branch
 ```

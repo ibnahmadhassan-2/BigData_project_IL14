@@ -1,4 +1,94 @@
-# Validation du laboratoire IL14 du 13 décembre 2026
+# Validation locale après retrait du calendrier Silver
+
+## Contrôles du 15 décembre 2026
+
+Sur la branche `feat/student-b-airflow`, le laboratoire Docker `il14-lab`
+fonctionne en mode séparé. Les dates des runs sont les dates logiques UTC.
+
+| Contrôle | Résultat constaté |
+|---|---|
+| Python et Airflow | 27 fichiers compilés en mémoire, 6 tests unitaires réussis. Contrats DAG, routage du laboratoire et adaptateur Spark vérifiés. Les appels SSH et le dispatch CLI des tests de contrat sont simulés. |
+| Découverte | Aucune erreur d’import. `airflow dags list --local` trouve trois DAGs métier et aucune copie Silver. Les deux pools métier ont chacun un slot. |
+| ML du 15 à 02 h | Trois échecs de resolve_model avant entraînement. Variable absente. Le contrôle Spark sur sim:il14-dec07-11 a confirmé les 7–10 décembre pour l’entraînement et le 11 pour le test. Après rétablissement de la variable, le même run a réussi ses six tâches. |
+| Modèle il14-dec07-11-20261215T020000Z | PostgreSQL contient 5 256 prédictions et 5 256 évaluations de cette version. Les panneaux 4, 6, 12 et 14 renvoient des résultats. MAE affichée de 136,5 s contre 171,2 s pour la référence. Il s’agit d’une simulation existante. |
+| Horaire du 15 à 16 h 10 | Le refresh global refusait de vider il14_delay_predictions. Le bucket Kafka contenait uniquement le modèle observé alors que la version publiée était simulée. Après limitation de la transaction aux relations live du laboratoire séparé, le rejeu a réussi ses quatre tâches. Huit clés horaires distinctes au total et 56 positions dans PostgreSQL. Les trois versions ML et les 155 lignes horaires observées sont présentes. |
+| Fenêtre vide | Un run antérieur du 15 a ignoré la vérification et la publication. Le test de contrat vérifie le skip sur un résultat de zéro et la poursuite sur un résultat positif. |
+| Quotidien du 14 à 17 h | Sept tâches en succès dans l’historique. Sans relancer l’ingestion, relecture du manifest, contrôle des deux empreintes et recalcul Spark identique au JSON MinIO du 13 pour la ligne 1. PostgreSQL confirme 1 745 passages sur 21 heures. |
+| Grafana | Les 16 requêtes ont répondu sans erreur sur les périodes testées. Certains panneaux sont vides selon les dates et le modèle sélectionnés. |
+
+### Bascule sur les checkpoints du laboratoire séparé
+
+Le 15 décembre, le run borné de 16 h 11 UTC était incomplet. La tâche positions
+avait réussi et MBTA n’avait pas démarré. Après contrôle de l’absence de
+tâches actives et de JVM sur le worker, l’API Airflow a enregistré ce run en
+échec. Le DAG et les deux copies restent suspendus et marqués is_stale.
+Les fichiers de répétition Silver ont reçu le suffixe local .disabled.
+L’historique reste consultable. Aucune erreur d’import au contrôle final.
+
+Les conteneurs il14-lab-live-positions et il14-lab-live-mbta ont démarré à
+16 h 47 UTC sur le réseau il14-lab_default, avec la politique unless-stopped.
+Ils reprennent les checkpoints d’origine sous il14-kafka-test/checkpoints/silver.
+Les offsets ci-dessous sont des sommes par topic sur les trois partitions.
+
+| Source | Avant bascule | Dernier lot avant redémarrage | Après redémarrage |
+|---|---|---|---|
+| positions_vehicules | 14 · 1 794 | 18 · 4 781 | 19 · 4 810 puis 32 · 5 209 |
+| predictions_arrets | 4 · 17 200 | 5 · 64 393 | 6 · 71 079 |
+| horaires_theoriques | 4 · 56 904 | 5 · 56 904 | 6 · 56 904, identique au broker au contrôle |
+
+Les redémarrages Docker ont été effectués séparément à 16 h 50 et 16 h 53 UTC.
+Les deux objets metadata des checkpoints ont conservé leurs ETag. Les identifiants
+Spark sont restés b5c9992d-a8cb-4a0f-987c-04b24e075fed pour positions et
+3cc953f2-2297-40f4-b9e2-3ee15812c86f pour MBTA. Des erreurs de fermeture
+Py4J et Spark sont apparues à l’arrêt de positions. La reprise a validé le
+lot suivant et les journaux des deux nouveaux processus ont confirmé les écritures.
+Le contrôle du réseau, des commandes des conteneurs, du worker et des runs
+Airflow n’a révélé aucun deuxième writer sur les mêmes tables.
+
+Relecture Spark en lecture seule vers 16 h 56 UTC, flux actifs. Chaque table
+a été lue séparément. Les commits Hudi peuvent précéder la validation du
+micro-lot Kafka qui les produit.
+
+| Snapshot Silver | Lignes | Clés distinctes | Dernier instant Hudi lu |
+|---|---:|---:|---|
+| vehicle_positions_v1 | 5 208 | 5 208 event_id | 20261215165522721 |
+| mbta_schedules_v1 | 56 904 | 56 904 record_id | 20261215160749412 |
+| mbta_predictions_v1 | 73 331 | 73 331 record_id | 20261215165520884 |
+| mbta_stop_delays_v1 | 126 462 | 126 462 record_id | 20261215165436007 |
+
+Les trois DAGs sont actifs, leurs derniers runs sont en succès et leurs
+contrats de calendrier et de routage ont été revérifiés. Ces runs ont précédé
+la bascule. Le test de reprise porte sur les conteneurs de streaming, sans
+redémarrage complet de Docker Desktop. Voir le [guide de reprise](GUIDE_LOCAL.md#silver-continu).
+
+### Essai de streaming isolé avant bascule
+
+L’essai utilise les topics réels du broker privé et le préfixe neuf
+`s3a://il14-test/validation/continuous-e0cfbabe1729`. Les sources sont
+testées successivement avec `start_stream(..., trigger="continuous")`.
+Les deux lots positions ont lu 3 505 puis 55 entrées. Le snapshot contient
+3 559 lignes. Pendant le traitement MBTA, une autre JVM a exécuté
+`refresh_hours` puis le contrôle `verify-hourly` sur cette racine isolée
+pour la fenêtre du 14 à 16 h au 15 à 16 h UTC. Sept clés horaires validées.
+Aucune publication PostgreSQL depuis ce préfixe.
+
+Les lots MBTA 0 et 1 ont lu 106 875 puis 7 551 entrées. La somme des offsets
+de predictions_arrets passe de 49 971 à 57 522. Celle de horaires_theoriques
+reste à 56 904. Les deux requêtes étaient actives après leur deuxième lot,
+sans exception. Les commits 0 et 1 existent pour chaque checkpoint isolé.
+Les snapshots MBTA relus contiennent 56 904 horaires, 57 522 prédictions et
+100 553 retards appariés. Les sondes Spark et Gold ont terminé avec le code 0.
+Le premier lot MBTA a pris environ 406 secondes, le deuxième 71 secondes.
+L’intervalle cible de dix secondes ne garantit donc pas cette latence.
+
+Pendant cet essai préliminaire, les derniers commits du bucket il14-kafka-test
+sont restés à 14 pour positions et 4 pour MBTA, avant la bascule permanente.
+L’essai ne valide ni une exploitation permanente ni le démarrage de Bronze.
+Les données de validation et les checkpoints sont conservés.
+
+## Archive du 13 décembre 2026
+
+> Archive de l’ancienne architecture à quatre DAGs. Les essais Silver en AvailableNow et les copies @once ne prouvent pas le streaming continu. Voir le [guide actuel](GUIDE_LOCAL.md#silver-continu).
 
 Base ab26cec, branche feat/student-b-airflow, modifications locales non commitées.
 [Commandes de reproduction](GUIDE_LOCAL.md) et [premiers tests indépendants](VALIDATION_LOCALE.md).

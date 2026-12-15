@@ -1,8 +1,7 @@
-"""IL14 live Silver, closed-hour Gold and versioned MLlib workflows."""
+"""IL14 closed-hour Gold and versioned MLlib workflows."""
 import os
 import sys
 from pathlib import Path
-from datetime import timedelta
 
 import pendulum
 from airflow.sdk import DAG, Param, get_current_context, task
@@ -35,36 +34,16 @@ def stage(name):
     return name
 
 
-@task(pool=SPARK_POOL)
-def stream(source):
-    fixture = (os.getenv("IL14_ENVIRONMENT") == "lab" and
-               get_current_context()["params"].get("input_mode") == "fixture")
-    if fixture and unified():
-        raise ValueError("File fixtures require a split laboratory")
-    if fixture:
-        execute_spark("stream", source, "fixture")
-    else:
-        execute_spark(stage("stream"), source)
-
-
 @task(pool=REFRESH_POOL)
 def refresh_grafana(version=""):
     execute_spark(stage("refresh"), version)
 
 
-silver_params = {}
+hourly_params = {}
 if os.getenv("IL14_ENVIRONMENT") == "lab":
-    silver_params["input_mode"] = Param("kafka", type="string", enum=["kafka"] if unified() else ["kafka", "fixture"])
+    hourly_params["input_mode"] = Param("kafka", type="string", enum=["kafka"] if unified() else ["kafka", "fixture"])
 
-with workflow("il14_silver", "* * * * *", params=silver_params) as silver:
-    positions = stream.override(task_id="positions", retry_delay=timedelta(seconds=30))("positions")
-    mbta = stream.override(task_id="mbta")("mbta")
-    positions >> mbta
-    if os.getenv("IL14_ENABLE_STOPS", "false").lower() == "true":
-        mbta >> stream.override(task_id="stops")("stops")
-
-
-with workflow("il14_hourly", "10 * * * *", params=silver_params) as hourly:
+with workflow("il14_hourly", "10 * * * *", params=hourly_params) as hourly:
     @task
     def closed_window():
         return closed_hours(run_time(get_current_context()))

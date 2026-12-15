@@ -1,5 +1,7 @@
 # Première validation sur la base Git ab26cec
 
+> Archive de l’ancienne architecture à quatre DAGs. Les essais Silver en AvailableNow et les copies @once ne prouvent pas le streaming continu. Voir le [guide actuel](GUIDE_LOCAL.md#silver-continu).
+
 Ce relevé concerne l'ancienne pile. Les essais ultérieurs avec Kafka, Grafana et le scheduler sont dans [VALIDATION_LAB.md](VALIDATION_LAB.md).
 
 Les fichiers Airflow sont des modifications locales. Les contrôles ci-dessous
