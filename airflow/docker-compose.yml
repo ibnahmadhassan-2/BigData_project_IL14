@@ -21,8 +21,8 @@ x-airflow-common: &airflow-common
     MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?required}
   volumes:
     - ./dags:/opt/airflow/dags:ro
-    - ./logs:/opt/airflow/logs
-    - ./.auth:/opt/airflow/auth
+    - ${AIRFLOW_LOG_DIR:-./logs}:/opt/airflow/logs
+    - ${AIRFLOW_AUTH_DIR:-./.auth}:/opt/airflow/auth
     - ../scripts:/opt/il14/scripts:ro
   secrets: [airflow_key, known_hosts]
   depends_on:

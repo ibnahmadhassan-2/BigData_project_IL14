@@ -8,8 +8,11 @@ batch stack from the same release.
 
 The script manages the position producer, stop-time producer, Spark streams,
 serving refresh, and Airflow batch stack. Airflow keeps its existing database
-volume and private environment file; its Spark runtime is rebuilt from the
-release source so batch jobs use the distributed HA cluster settings. The
+volume, private environment file, and stable auth/log directories; the latter
+are mounted from `/root/il14-airflow/airflow/.auth` and `/root/il14-airflow/airflow/logs`
+by default so rotating the release checkout does not hide Airflow credentials.
+Its Spark runtime is rebuilt from the release source so batch jobs use the
+distributed HA cluster settings. The
 deployment does not unpause or trigger DAGs. PostgreSQL, Grafana, Kafka, and
 MinIO remain in their existing Compose projects.
 
@@ -62,7 +65,8 @@ and release checkouts in `/var/lib/il14-autodeploy`, and read the app env from
 `/root/il14-app/.env.vps`. Airflow reads its private env from
 `/root/il14-airflow-private/vps.env`. Override with `IL14_GITHUB_REPO`,
 `IL14_DEPLOY_STATE_DIR`, `IL14_VPS_ENV_FILE`, or
-`IL14_AIRFLOW_ENV_FILE` in `/etc/il14-autodeploy.env`. For private
+`IL14_AIRFLOW_ENV_FILE`, `IL14_AIRFLOW_AUTH_DIR`, or
+`IL14_AIRFLOW_LOG_DIR` in `/etc/il14-autodeploy.env`. For private
 repositories, configure read-only Git and GHCR access on the VPS and set an
 Actions-read `IL14_GITHUB_READ_TOKEN` in that file. Keep it root-readable
 only.

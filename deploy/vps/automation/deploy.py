@@ -51,6 +51,10 @@ class Deployment:
         self.env_file = Path(os.getenv("IL14_VPS_ENV_FILE", "/root/il14-app/.env.vps"))
         self.airflow_env_file = Path(os.getenv(
             "IL14_AIRFLOW_ENV_FILE", "/root/il14-airflow-private/vps.env"))
+        self.airflow_auth_dir = Path(os.getenv(
+            "IL14_AIRFLOW_AUTH_DIR", "/root/il14-airflow/airflow/.auth"))
+        self.airflow_log_dir = Path(os.getenv(
+            "IL14_AIRFLOW_LOG_DIR", "/root/il14-airflow/airflow/logs"))
         self.token = os.getenv("IL14_GITHUB_READ_TOKEN")
         self.state_path = self.state_dir / "state.json"
         self.split_positions = os.getenv("IL14_POSITIONS_SPLIT", "false").lower() == "true"
@@ -131,13 +135,18 @@ class Deployment:
             raise DeployError("This release does not include the production Airflow Compose files")
         if not self.airflow_env_file.is_file():
             raise DeployError(f"Airflow private env file is missing: {self.airflow_env_file}")
+        compose_env = dict(os.environ, AIRFLOW_AUTH_DIR=str(self.airflow_auth_dir),
+                           AIRFLOW_LOG_DIR=str(self.airflow_log_dir))
         return command("docker", "compose", "--env-file", str(self.airflow_env_file),
                        "-f", str(base), "-f", str(overlay), *args,
-                       capture=capture, timeout=timeout)
+                       env=compose_env, capture=capture, timeout=timeout)
 
     def prepare_airflow(self, release):
         """Build and roll the Airflow batch runtime from this verified main checkout."""
         root = Path(release["path"])
+        auth_file = self.airflow_auth_dir / "passwords.json"
+        if not auth_file.is_file():
+            raise DeployError(f"Airflow auth file is missing: {auth_file}")
         self.airflow_compose(release, "config", "--quiet")
         # Dockerfile.spark-ssh inherits this shared Spark image; rebuild it first so
         # changes in spark/storage.py are included in the runtime used for batch jobs.
