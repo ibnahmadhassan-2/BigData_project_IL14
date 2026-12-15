@@ -1,0 +1,30 @@
+services:
+  spark-positions:
+    command: [python, -m, spark.stream, --source, positions, --trigger, continuous, --positions-mode, live]
+
+  spark-positions-history:
+    image: "${IL14_IMAGE_PREFIX:-il14}-spark:${IL14_IMAGE_TAG:-local}"
+    command: [python, -m, spark.stream, --source, positions, --trigger, continuous, --positions-mode, history]
+    init: true
+    restart: unless-stopped
+    cpus: 1.0
+    mem_limit: 2g
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?Set the existing IL-14 Kafka listener}
+      IL14_S3_ENDPOINT: ${IL14_S3_ENDPOINT:?Set the existing IL-14 MinIO S3 endpoint}
+      IL14_BUCKET: ${IL14_BUCKET:-il14}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set the IL-14 MinIO access key}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set the IL-14 MinIO secret key}
+      IL14_GRAFANA_DB_URL: postgresql://postgres:5432/il14
+      IL14_GRAFANA_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set the IL-14 database password}
+      IL14_PIPELINE_METRICS: "true"
+      PYSPARK_SUBMIT_ARGS: --driver-memory 1g --conf spark.ui.enabled=false --conf spark.sql.shuffle.partitions=2 pyspark-shell
+    depends_on:
+      postgres:
+        condition: service_healthy

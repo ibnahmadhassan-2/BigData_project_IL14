@@ -33,7 +33,7 @@ def storage_root(local_root):
 
 
 def session(name, root, *, master="local[1]", scheduler_mode="FIFO", driver_host="127.0.0.1",
-            driver_bind_address="127.0.0.1"):
+            driver_bind_address="127.0.0.1", standalone_cores=2):
     python_exe = sys.executable.replace("\\", "/")
     hadoop_dir = hadoop_default.replace("\\", "/")
     builder = (
@@ -57,7 +57,7 @@ def session(name, root, *, master="local[1]", scheduler_mode="FIFO", driver_host
             .config("spark.ui.enabled", "true")
             .config("spark.ui.port", "18082")
             .config("spark.port.maxRetries", "0")
-            .config("spark.cores.max", "2")
+            .config("spark.cores.max", standalone_cores)
             .config("spark.executor.cores", "1")
             .config("spark.executor.memory", "1g")
         )

@@ -30,6 +30,8 @@ jobs:
           GRAFANA_ADMIN_PASSWORD: ci-placeholder
         run: |
           docker compose --env-file deploy/vps/.env.example -f deploy/vps/compose.yaml config --quiet
+          docker compose --env-file deploy/vps/.env.example -f deploy/vps/compose.yaml \
+            -f deploy/vps/compose.positions-split.yaml config --quiet
           IL14_EXPORT_SCRIPTS=./web/scripts IL14_EXPORT_DATA=./web/.data \
             docker compose --env-file deploy/vps/.env.example -f deploy/vps/tracker/compose.exports.yaml config --quiet
           bash -n deploy/vps/tracker/refresh-exports.sh
@@ -56,6 +58,7 @@ jobs:
             'from grafana.refresh_serving import refresh; from ml import train; from spark.monitoring import PipelineMonitor'
           docker run --rm --network none "$spark_image" python -m spark.offline
           docker run --rm --network none "$spark_image" python -m spark.mbta_fixture
+          docker run --rm --network none -i "$spark_image" python - < tests/unit/test_spark_positions_mode.py
 
       - name: Build and check tracker image
         run: |

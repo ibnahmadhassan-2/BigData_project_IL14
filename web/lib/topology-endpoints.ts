@@ -99,7 +99,7 @@ export function topologyEndpoints(cluster: EndpointNode[] | null): Record<string
     kafka: broker,
     bronze: [...objectPath("Bronze prefix", "bronze/"), ...minio],
     live: driver,
-    history: driver,
+    history: objectPath("Hudi vehicle history table", "silver/vehicle_positions_v1"),
     forecast: [...broker, ...stopTimes],
     "positions-app": driver,
     minio,

@@ -172,25 +172,33 @@ def main():
     parser.add_argument("--source", choices=(*SOURCES, "mbta"), required=True)
     parser.add_argument("--trigger", choices=("available-now", "continuous"), default="available-now")
     parser.add_argument("--local-root", type=Path, help="Use an isolated local Hudi and checkpoint directory")
-    parser.add_argument("--publish-positions", action="store_true", help="Start a separate live query for PostgreSQL")
+    position_options = parser.add_mutually_exclusive_group()
+    position_options.add_argument("--publish-positions", action="store_true",
+                                  help="Run the existing combined positions application")
+    position_options.add_argument("--positions-mode", choices=("history", "live", "both"),
+                                  help="Choose the positions queries to run in this application")
     args = parser.parse_args()
-    if args.publish_positions and args.source != "positions":
-        parser.error("--publish-positions requires --source positions")
+    if (args.publish_positions or args.positions_mode) and args.source != "positions":
+        parser.error("Positions query options require --source positions")
+    mode = args.positions_mode or ("both" if args.publish_positions else "history")
+    live = mode in ("live", "both")
     root = storage_root(args.local_root)
-    spark_options = {"master": "local[2]", "scheduler_mode": "FAIR"} if args.publish_positions else {}
+    spark_options = {"master": "local[2]", "scheduler_mode": "FAIR"} if mode == "both" else {}
     standalone = os.environ.get("IL14_SPARK_MASTER", "").strip()
     if standalone:
-        if not standalone.startswith("spark://") or not args.publish_positions:
-            parser.error("IL14_SPARK_MASTER requires a spark:// Master URL and --publish-positions")
+        if not standalone.startswith("spark://") or not live:
+            parser.error("IL14_SPARK_MASTER requires a spark:// Master URL and a live positions query")
         spark_options.update(
             master=standalone,
+            standalone_cores=1 if mode == "live" else 2,
             driver_host=required_env("IL14_SPARK_DRIVER_HOST"),
             driver_bind_address=os.environ.get("IL14_SPARK_DRIVER_BIND_ADDRESS", "0.0.0.0"),
         )
-    spark = session(f"IL14 Silver {args.source}", root, **spark_options)
+    application = "IL14 GPS history" if args.positions_mode == "history" else f"IL14 Silver {args.source}"
+    spark = session(application, root, **spark_options)
     spark.sparkContext.setLogLevel("WARN")
     if standalone:
-        print(f"Position streams using {standalone}, Spark application {spark.sparkContext.applicationId}", flush=True)
+        print(f"Position mode {mode} using {standalone}, Spark application {spark.sparkContext.applicationId}", flush=True)
     queries = []
     monitoring = None
 
@@ -199,14 +207,15 @@ def main():
 
     signal.signal(signal.SIGTERM, stop_requested)
     try:
-        if args.publish_positions and os.environ.get("IL14_PIPELINE_METRICS") == "true":
+        if (args.publish_positions or args.positions_mode) and os.environ.get("IL14_PIPELINE_METRICS") == "true":
             from spark.monitoring import PipelineMonitor
 
             monitoring = PipelineMonitor(parse_db_credentials())
             spark.streams.addListener(monitoring)
-        queries.append(start_stream(spark, source=args.source, trigger=args.trigger, root=root,
-                                    monitoring=monitoring))
-        if args.publish_positions:
+        if mode != "live":
+            queries.append(start_stream(spark, source=args.source, trigger=args.trigger, root=root,
+                                        monitoring=monitoring))
+        if live:
             queries.append(start_positions_serving_stream(spark, trigger=args.trigger, root=root,
                                                           monitoring=monitoring))
         if len(queries) > 1 and args.trigger == "continuous":

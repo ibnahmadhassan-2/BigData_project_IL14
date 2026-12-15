@@ -57,7 +57,7 @@ export function SparkCluster({ snapshot, failed, paused, formatTime }: {
   const failover = snapshot.failover;
   const highlighting = !failed && failover && Date.parse(snapshot.checkedAt) - Date.parse(failover.at) < 120_000;
   const streamingHeight = 72 + 92 * Math.max(2, masters.length, workers.length);
-  const height = streamingHeight + 90;
+  const height = streamingHeight + 180;
   const headings = coordinator ? ["Coordination", "Masters", "Workers", "Application", "Outputs"] : ["Masters", "Workers", "Application", "Outputs"];
   const width = coordinator ? 1184 : 944;
   const column = (index: number) => 112 + 238 * (index + (coordinator ? 1 : 0));
@@ -94,12 +94,17 @@ export function SparkCluster({ snapshot, failed, paused, formatTime }: {
     ...(failed ? unknown : snapshot.components[sink === "postgres" ? "postgres" : "silver"] ?? unknown),
     id: "cluster-" + sink, title: index === 0 ? "PostgreSQL" : "Hudi Silver",
     subtitle: !failed && snapshot.writes[sink] ? formatTime(snapshot.writes[sink]) : "Write time unavailable",
-    kind: "sink", x: column(3), y: row(index, 2),
+    kind: "sink", x: column(3), y: sink === "postgres" ? row(driver ? 1 : 0, driver ? 2 : 1) : streamingHeight + 40,
   }));
+  const history: DiagramNode = {
+    ...(failed ? unknown : snapshot.components.history ?? unknown),
+    id: "history", title: "GPS history query", subtitle: "Kafka → Hudi",
+    kind: "app", x: column(2), y: streamingHeight + 40,
+  };
   const airflow: DiagramNode = {
     ...(failed ? unknown : snapshot.components.airflow ?? unknown),
     id: "airflow", title: "Apache Airflow", subtitle: "Scheduled batch jobs",
-    kind: "orchestration", x: column(2), y: streamingHeight + 40,
+    kind: "orchestration", x: column(2), y: streamingHeight + 130,
   };
   const batchRuntime: DiagramNode = {
     ...(failed ? unknown : snapshot.components["batch-runtime"] ?? unknown),
@@ -107,7 +112,7 @@ export function SparkCluster({ snapshot, failed, paused, formatTime }: {
     kind: "driver", x: column(3), y: airflow.y,
   };
   const nodes = [...(coordinatorNode ? [coordinatorNode] : []), ...masterNodes, ...workerNodes,
-    ...(driverDiagramNode ? [driverDiagramNode] : []), application, ...sinks, airflow, batchRuntime];
+    ...(driverDiagramNode ? [driverDiagramNode] : []), application, history, ...sinks, airflow, batchRuntime];
   const edges: DiagramEdge[] = [
     { from: airflow, to: batchRuntime, kind: "orchestration", engaged: false },
     ...(coordinatorNode ? masterNodes.map((to): DiagramEdge => ({
@@ -127,7 +132,8 @@ export function SparkCluster({ snapshot, failed, paused, formatTime }: {
     ...sinks.map((to, index): DiagramEdge => {
       const write = snapshot.writes[index === 0 ? "postgres" : "hudi"];
       const recent = write && Date.parse(snapshot.checkedAt) - Date.parse(write) < 120_000;
-      return { from: application, to, kind: "write", engaged: Boolean(appId && recent && (to.status === "Active" || to.status === "Online")) };
+      const source = index === 0 ? application : history;
+      return { from: source, to, kind: "write", engaged: Boolean(recent && source.status === "Active" && (to.status === "Active" || to.status === "Online")) };
     }),
   ];
   const selectedNode = nodes.find((node) => node.id === selected) ?? application;
